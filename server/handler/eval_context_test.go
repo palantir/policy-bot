@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/google/go-github/v93/github"
+	"github.com/palantir/go-baseapp/baseapp"
 	"github.com/palantir/go-githubapp/appconfig"
 	"github.com/palantir/policy-bot/policy/common"
 	"github.com/palantir/policy-bot/pull"
@@ -126,9 +127,9 @@ func TestPostStatus(t *testing.T) {
 			ec.Client = gh.Client()
 			ec.Options.StatusChecks = test.StatusChecks
 			ec.RulesetChecks = test.Rulesets
-			ec.Registry = metrics.NewRegistry()
 
-			ec.PostStatus(context.Background(), "success", "approved")
+			registry := metrics.NewRegistry()
+			ec.PostStatus(baseapp.WithMetricsCtx(context.Background(), registry), "success", "approved")
 
 			statuses := gh.Statuses()
 			assert.Equal(t, test.Expected, statusContextsOf(statuses))
@@ -147,7 +148,7 @@ func TestPostStatus(t *testing.T) {
 					expectedRulesets++
 				}
 			}
-			assert.Equal(t, expectedRulesets, metrics.GetOrRegisterCounter(MetricsKeyRulesetChecksPosted, ec.Registry).Count())
+			assert.Equal(t, expectedRulesets, metrics.GetOrRegisterCounter(MetricsKeyRulesetChecksPosted, registry).Count())
 		})
 	}
 }
