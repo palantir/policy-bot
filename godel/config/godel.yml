@@ -3,12 +3,12 @@ plugins:
     - https://github.com/{{index GroupParts 1}}/{{index GroupParts 2}}/releases/download/v{{Version}}/{{Product}}-{{Version}}-{{OS}}-{{Arch}}.tgz
   plugins:
     - locator:
-        id: com.palantir.godel-mod-plugin:mod-plugin:1.64.0
+        id: com.palantir.godel-mod-plugin:mod-plugin:1.65.0
         checksums:
-          darwin-amd64: ec76ca09f4735af522f035fb0f5213c38d1598977f6b92c7b7fa8437f4694e88
-          darwin-arm64: 1fc0ed18b6fbf19b11d0fdc317964b5f5254962f1cfa35c2487ed17b573dee4b
-          linux-amd64: 15af4ded0c9af8e11cf2b22e94943116adf23701d0a214f84e653aabb685a65c
-          linux-arm64: 70564921148068d0a326388e82fe1438b984ee906b70589bd1e321f77e0bd076
+          darwin-amd64: ac306550c80ae85557dba51442a39c7af61383785f58f8a24aaa2ec305274712
+          darwin-arm64: aa3563a262dc6bce289e5fe7b4139df3f92cff673a07a67fe36c6275b72a7fbf
+          linux-amd64: 85310d211554818bafac2a2be7482e630744039373767444340f615161b428ee
+          linux-arm64: 155e5bf7762219f96858c8ab7d35471313a4f084a0df219479b88a5f069f0400
 environment:
   GO111MODULE: "on"
   GOFLAGS: "-mod=vendor"
