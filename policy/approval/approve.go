@@ -53,6 +53,8 @@ func (r *Rule) Trigger() common.Trigger {
 		m := r.Options.GetMethods()
 		if len(m.GetComments()) > 0 || len(m.GetCommentPatterns()) > 0 {
 			t |= common.TriggerComment
+			// COMMENTED pull request reviews are also exposed as comments by the pull context.
+			t |= common.TriggerReview
 		}
 		if len(m.GetBodyPatterns()) > 0 {
 			t |= common.TriggerPullRequest

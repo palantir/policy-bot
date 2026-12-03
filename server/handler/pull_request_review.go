@@ -70,7 +70,7 @@ func (h *PullRequestReview) Handle(ctx context.Context, eventType, deliveryID st
 		return nil
 	}
 
-	if !h.affectsApproval(event.GetReview(), evaluator.Methods()) {
+	if !h.affectsApproval(event, evaluator.Methods()) {
 		logger.Debug().Msg("Skipping evaluation because this review does not impact approval")
 		return nil
 	}
@@ -84,7 +84,9 @@ func (h *PullRequestReview) Handle(ctx context.Context, eventType, deliveryID st
 	return nil
 }
 
-func (h *PullRequestReview) affectsApproval(review *github.PullRequestReview, methods []*common.Methods) bool {
+func (h *PullRequestReview) affectsApproval(event github.PullRequestReviewEvent, methods []*common.Methods) bool {
+	review := event.GetReview()
+
 	// States contains the review states that may affect approval. Always consider dismissed
 	// reviews because they can revert the overall approval or disapproval to a previous state.
 	states := map[pull.ReviewState]bool{
@@ -100,11 +102,19 @@ func (h *PullRequestReview) affectsApproval(review *github.PullRequestReview, me
 		return true
 	}
 
-	// Reviews with the COMMENTED state are also processed as normal comments, so also consider
-	// methods that match on comments in this case.
+	// COMMENTED reviews are also processed as normal comments. For edits, check both
+	// bodies so removing an approval phrase still triggers reevaluation.
 	if reviewState == pull.ReviewCommented {
+		body := review.GetBody()
+		originalBody := body
+		if event.GetAction() == "edited" {
+			if changes := event.GetChanges(); changes != nil && changes.GetBody() != nil {
+				originalBody = changes.GetBody().GetFrom()
+			}
+		}
+
 		for _, m := range methods {
-			if m.CommentMatches(review.GetBody()) {
+			if m.CommentMatches(body) || (body != originalBody && m.CommentMatches(originalBody)) {
 				return true
 			}
 		}

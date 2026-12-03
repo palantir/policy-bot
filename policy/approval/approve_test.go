@@ -831,6 +831,7 @@ func TestTrigger(t *testing.T) {
 
 		assert.True(t, r.Trigger().Matches(common.TriggerCommit), "expected %s to match %s", r.Trigger(), common.TriggerCommit)
 		assert.True(t, r.Trigger().Matches(common.TriggerComment), "expected %s to match %s", r.Trigger(), common.TriggerComment)
+		assert.True(t, r.Trigger().Matches(common.TriggerReview), "expected %s to match %s", r.Trigger(), common.TriggerReview)
 	})
 
 	t.Run("triggerCommentOnCommentPatterns", func(t *testing.T) {
