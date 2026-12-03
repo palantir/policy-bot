@@ -1450,6 +1450,7 @@ The app also requires these **organization** permissions:
 
 | Permission | Access | Reason |
 | ---------- | ------ | ------ |
+| Custom properties | Read-only | Subscribe to repository custom property value change events |
 | Members | Read-only | Determine organization and team membership |
 
 The app should be subscribed to these events:
