@@ -1440,7 +1440,7 @@ The app requires these **repository** permissions:
 | Checks | Read-only | Read check run results |
 | Commit statuses | Read & write | Post commit statuses |
 | Contents | Read-only | Read policy files and commit metadata |
-| Custom properties | Read-only | Read properties for the `custom_property_*` predicates |
+| Custom properties | Read-only | Read repository property values for the `custom_property_*` predicates |
 | Issues | Read-only | Read pull request comments |
 | Merge Queues | Read-only | Read repository merge queues |
 | Metadata | Read-only | Access basic repository data |
@@ -1455,6 +1455,7 @@ The app also requires these **organization** permissions:
 The app should be subscribed to these events:
 
 * Check run
+* Custom property values
 * Issue comment
 * Merge groups
 * Pull request

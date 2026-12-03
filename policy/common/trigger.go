@@ -32,6 +32,7 @@ const (
 	TriggerStatus
 	TriggerPullRequest
 	TriggerWorkflowRun
+	TriggerCustomPropertyValues
 
 	// TriggerStatic is a name for the empty trigger set and means the
 	// computation never needs updating.
@@ -39,7 +40,7 @@ const (
 
 	// TriggerAll is a name for the full trigger set and means the computation
 	// should update after any changes to the pull request.
-	TriggerAll Trigger = TriggerCommit | TriggerComment | TriggerReview | TriggerLabel | TriggerStatus | TriggerPullRequest | TriggerWorkflowRun
+	TriggerAll Trigger = TriggerCommit | TriggerComment | TriggerReview | TriggerLabel | TriggerStatus | TriggerPullRequest | TriggerWorkflowRun | TriggerCustomPropertyValues
 )
 
 // this is a slice instead of a map so the flags are always in a fixed order
@@ -54,6 +55,7 @@ var triggerStrings = []struct {
 	{TriggerStatus, "Status"},
 	{TriggerPullRequest, "PullRequest"},
 	{TriggerWorkflowRun, "WorkflowRun"},
+	{TriggerCustomPropertyValues, "CustomPropertyValues"},
 }
 
 // Matches returns true if flag contains any of the flags of this trigger.

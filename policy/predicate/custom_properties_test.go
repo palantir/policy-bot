@@ -333,3 +333,34 @@ func runCustomPropertyTestCase(t *testing.T, prctx pull.Context, cases []customP
 		})
 	}
 }
+
+
+func TestCustomPropertyPredicatesTriggerOnValueChanges(t *testing.T) {
+	tests := []struct {
+		name      string
+		predicate Predicate
+	}{
+		{
+			name:      "is not null",
+			predicate: CustomPropertyIsNotNull{"custom1"},
+		},
+		{
+			name:      "is null",
+			predicate: CustomPropertyIsNull{"custom1"},
+		},
+		{
+			name:      "matches any of",
+			predicate: CustomPropertyMatchesAnyOf(mustCompileRegexpMap(map[string][]string{"custom1": {`.*`}})),
+		},
+		{
+			name:      "matches none of",
+			predicate: CustomPropertyMatchesNoneOf(mustCompileRegexpMap(map[string][]string{"custom1": {`.*`}})),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, common.TriggerCustomPropertyValues, test.predicate.Trigger())
+		})
+	}
+}
