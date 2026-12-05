@@ -209,6 +209,7 @@ func New(c *Config) (*Server, error) {
 			&handler.Status{Base: basePolicyHandler},
 			&handler.CheckRun{Base: basePolicyHandler},
 			&handler.WorkflowRun{Base: basePolicyHandler},
+			&handler.CustomPropertyValues{Base: basePolicyHandler},
 		},
 		c.Github.App.WebhookSecret,
 		githubapp.WithErrorCallback(githubapp.MetricsErrorCallback(base.Registry())),
