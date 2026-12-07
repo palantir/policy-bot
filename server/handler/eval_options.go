@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/palantir/go-githubapp/appconfig"
 	"github.com/palantir/policy-bot/policy/approval"
 	"github.com/palantir/policy-bot/policy/common"
 )
@@ -44,6 +45,8 @@ type PullEvaluationOptions struct {
 	// owned by a different GitHub user or organization. This can expose policy
 	// content and repository existence to users without direct access; see the README.
 	AllowPrivateRemotes bool `yaml:"allow_private_remotes"`
+
+	ValidationParents []appconfig.RemoteRef `yaml:"validation_parents"`
 
 	// StatusCheckContext will be used to create the status context. It will be used in the following
 	// pattern: <StatusCheckContext>: <Base Branch Name>

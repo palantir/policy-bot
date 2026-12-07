@@ -118,12 +118,7 @@ func (cf *ConfigFetcher) ConfigForRepositoryBranch(ctx context.Context, client *
 			fc.LoadError = fmt.Errorf("failed to load parent policy %s: %w", parentSource, err)
 			return fc
 		}
-		var parentConfig policy.Config
-		if err := yaml.UnmarshalStrict(parent.Content, &parentConfig); err != nil {
-			fc.ParseError = fmt.Errorf("%s: failed to parse parent policy: %w", fc.PolicyLocation(), err)
-			return fc
-		}
-		parsed, err := policy.Parse(&parentConfig, cf.Options)
+		parsed, err := parsePolicyFile(parent.Content, cf.Options)
 		if err != nil {
 			fc.ParseError = fmt.Errorf("%s: failed to parse parent policy: %w", fc.PolicyLocation(), err)
 			return fc
@@ -137,6 +132,14 @@ func (cf *ConfigFetcher) ConfigForRepositoryBranch(ctx context.Context, client *
 	}
 	fc.Policy = resolved
 	return fc
+}
+
+func parsePolicyFile(content []byte, opts *policy.GlobalOptions) (*policy.File, error) {
+	var config policy.Config
+	if err := yaml.UnmarshalStrict(content, &config); err != nil {
+		return nil, err
+	}
+	return policy.Parse(&config, opts)
 }
 
 func loadConfigWithRetry(ctx context.Context, load func() (appconfig.Config, error)) (appconfig.Config, error) {

@@ -15,16 +15,17 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/palantir/go-baseapp/baseapp"
 	"github.com/palantir/go-githubapp/appconfig"
-	"github.com/palantir/policy-bot/policy"
 	"github.com/palantir/policy-bot/version"
 	"github.com/rs/zerolog"
-	"gopkg.in/yaml.v2"
 )
 
 type ValidateCheck struct {
@@ -32,50 +33,93 @@ type ValidateCheck struct {
 	Version string `json:"version"`
 }
 
-func Validate() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := zerolog.Ctx(ctx)
-
-		logger.Info().Msg("Attempting to validate policy file")
-		check := ValidateCheck{Version: version.GetVersion()}
-
-		requestPolicy, err := io.ReadAll(r.Body)
-		if err != nil {
-			check.Message = "Unable to read policy file buffer"
-			baseapp.WriteJSON(w, http.StatusInternalServerError, &check)
-			return
-		}
-
-		remoteRef, err := appconfig.YAMLRemoteRefParser("", requestPolicy)
-		if err != nil {
-			check.Message = fmt.Sprintf("Policy is invalid. '%s'.", err.Error())
-			baseapp.WriteJSON(w, http.StatusUnprocessableEntity, &check)
-			return
-		}
-
-		validLocal, localStrErr := isValidLocalPolicy(requestPolicy)
-		if validLocal || remoteRef != nil {
-			check.Message = "Policy file is valid"
-			baseapp.WriteJSON(w, http.StatusOK, &check)
-			return
-		}
-
-		check.Message = fmt.Sprintf("Policy is invalid. '%s'.", localStrErr)
-		baseapp.WriteJSON(w, http.StatusUnprocessableEntity, &check)
-		return
-	})
+type Validator struct {
+	Base
 }
 
-func isValidLocalPolicy(requestPolicy []byte) (bool, error) {
-	var policyConfig policy.Config
-	if err := yaml.UnmarshalStrict(requestPolicy, &policyConfig); err != nil {
-		return false, err
+func Validate() http.Handler {
+	return &Validator{}
+}
+
+var (
+	errLoadValidationParent    = errors.New("unable to load configured parent policy")
+	errInvalidValidationParent = errors.New("configured parent policy is invalid")
+)
+
+func (h *Validator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	zerolog.Ctx(ctx).Info().Msg("Attempting to validate policy file")
+	check := ValidateCheck{Version: version.GetVersion()}
+
+	requestPolicy, err := io.ReadAll(r.Body)
+	if err != nil {
+		check.Message = "Unable to read policy file buffer"
+		baseapp.WriteJSON(w, http.StatusInternalServerError, &check)
+		return
 	}
 
-	if _, err := policy.ParsePolicy(&policyConfig, nil); err != nil {
-		return false, err
+	switch err := h.validatePolicy(ctx, requestPolicy); err {
+	case nil:
+		check.Message = "Policy file is valid"
+		baseapp.WriteJSON(w, http.StatusOK, &check)
+	case errLoadValidationParent, errInvalidValidationParent:
+		check.Message = err.Error()
+		baseapp.WriteJSON(w, http.StatusBadGateway, &check)
+	default:
+		check.Message = fmt.Sprintf("Policy is invalid. '%s'.", err)
+		baseapp.WriteJSON(w, http.StatusUnprocessableEntity, &check)
+	}
+}
+
+func (h *Validator) validatePolicy(ctx context.Context, requestPolicy []byte) error {
+	remoteRef, err := appconfig.YAMLRemoteRefParser("", requestPolicy)
+	if err != nil || remoteRef != nil {
+		return err
 	}
 
-	return true, nil
+	child, err := parsePolicyFile(requestPolicy, nil)
+	if err != nil {
+		return err
+	}
+	if ref := child.ApprovalExtends(); ref != nil && h.PullOpts != nil {
+		if !slices.Contains(h.PullOpts.ValidationParents, *ref) {
+			return errors.New("approval_extends parent is not configured for validation")
+		}
+		logger := zerolog.Ctx(ctx).With().Interface("validation_parent", ref).Logger()
+		parent, err := loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
+			return h.loadParent(ctx, *ref)
+		})
+		if err != nil {
+			logger.Error().Err(err).Msg("Failed to load validation parent")
+			return errLoadValidationParent
+		}
+		parsed, err := parsePolicyFile(parent.Content, nil)
+		if err != nil {
+			logger.Error().Err(err).Msg("Failed to parse validation parent")
+			return errInvalidValidationParent
+		}
+		if parsed.ApprovalExtends() != nil {
+			logger.Error().Msg("Validation parent must not extend another policy")
+			return errInvalidValidationParent
+		}
+		child = child.Extend(parsed)
+	}
+	_, err = child.Resolve()
+	return err
+}
+
+func (h *Validator) loadParent(ctx context.Context, ref appconfig.RemoteRef) (appconfig.Config, error) {
+	owner, repo, err := ref.SplitRemote()
+	if err != nil {
+		return appconfig.Config{}, err
+	}
+	installation, err := h.Installations.GetByRepository(ctx, owner, repo)
+	if err != nil {
+		return appconfig.Config{}, err
+	}
+	client, err := h.NewInstallationClient(installation.ID)
+	if err != nil {
+		return appconfig.Config{}, err
+	}
+	return h.ConfigFetcher.Loader.LoadRemoteRef(ctx, client, owner, ref)
 }

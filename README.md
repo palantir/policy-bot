@@ -956,8 +956,7 @@ repository's default branch is used. The same
 
 Use the authenticated [simulation API](#simulation-api) on an existing pull request
 to test a child policy loaded from GitHub. The CLI `validate` command and
-`/api/validate` endpoint validate standalone policies, including slots, but cannot
-resolve parent policies.
+`/api/validate` endpoint validate standalone policies, including slots.
 
 ### Disapproval Policy
 

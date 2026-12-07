@@ -244,7 +244,7 @@ func New(c *Config) (*Server, error) {
 	// additional API routes
 	mux.Handle(pat.Get("/api/health"), handler.Health())
 	mux.Handle(pat.Get("/api/metrics"), handler.Metrics(base.Registry(), c.Prometheus))
-	mux.Handle(pat.Put("/api/validate"), handler.Validate())
+	mux.Handle(pat.Put("/api/validate"), &handler.Validator{Base: basePolicyHandler})
 	mux.Handle(pat.Post("/api/simulate/:owner/:repo/:number"), hatpear.Try(simulateHandler))
 
 	oauth2RedirectURL := *publicURL
