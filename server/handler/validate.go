@@ -73,9 +73,14 @@ func isValidLocalPolicy(requestPolicy []byte) (bool, error) {
 		return false, err
 	}
 
-	if _, err := policy.ParsePolicy(&policyConfig, nil); err != nil {
+	file, err := policy.Parse(&policyConfig, nil)
+	if err != nil {
 		return false, err
 	}
+	if file.ApprovalExtends() != nil {
+		return true, nil
+	}
 
-	return true, nil
+	_, err = file.Resolve()
+	return err == nil, err
 }
