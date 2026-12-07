@@ -142,13 +142,6 @@ sessions:
 #   # set by the POLICYBOT_OPTIONS_ALLOW_PRIVATE_REMOTES environment variable.
 #   allow_private_remotes: false
 #
-#   # Any /api/validate caller can use these exact remote, path and ref combinations.
-#   # The GitHub App must be installed on each parent repository with read access.
-#   validation_parents:
-#     - remote: example/review-policies
-#       path: .policy.yml
-#       ref: develop
-#
 #   # Default options to use for all appoval rules processed by the server.
 #   # Policies can override these values with their own defaults or in individual
 #   # rules. This is equivalent to the "approval_defaults" option in a policy and

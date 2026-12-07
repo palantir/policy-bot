@@ -15,18 +15,16 @@
 package handler
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 
-	"github.com/google/go-github/v93/github"
 	"github.com/palantir/go-baseapp/baseapp"
 	"github.com/palantir/go-githubapp/appconfig"
+	"github.com/palantir/policy-bot/policy"
 	"github.com/palantir/policy-bot/version"
 	"github.com/rs/zerolog"
+	"gopkg.in/yaml.v2"
 )
 
 type ValidateCheck struct {
@@ -34,93 +32,55 @@ type ValidateCheck struct {
 	Version string `json:"version"`
 }
 
-type Validator struct {
-	Base
-}
-
 func Validate() http.Handler {
-	return &Validator{}
-}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		logger := zerolog.Ctx(ctx)
 
-var (
-	errLoadValidationParent    = errors.New("unable to load configured parent policy")
-	errInvalidValidationParent = errors.New("configured parent policy is invalid")
-)
+		logger.Info().Msg("Attempting to validate policy file")
+		check := ValidateCheck{Version: version.GetVersion()}
 
-func (h *Validator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	zerolog.Ctx(ctx).Info().Msg("Attempting to validate policy file")
-	check := ValidateCheck{Version: version.GetVersion()}
+		requestPolicy, err := io.ReadAll(r.Body)
+		if err != nil {
+			check.Message = "Unable to read policy file buffer"
+			baseapp.WriteJSON(w, http.StatusInternalServerError, &check)
+			return
+		}
 
-	requestPolicy, err := io.ReadAll(r.Body)
-	if err != nil {
-		check.Message = "Unable to read policy file buffer"
-		baseapp.WriteJSON(w, http.StatusInternalServerError, &check)
-		return
-	}
+		remoteRef, err := appconfig.YAMLRemoteRefParser("", requestPolicy)
+		if err != nil {
+			check.Message = fmt.Sprintf("Policy is invalid. '%s'.", err.Error())
+			baseapp.WriteJSON(w, http.StatusUnprocessableEntity, &check)
+			return
+		}
 
-	switch err := h.validatePolicy(ctx, requestPolicy); err {
-	case nil:
-		check.Message = "Policy file is valid"
-		baseapp.WriteJSON(w, http.StatusOK, &check)
-	case errLoadValidationParent, errInvalidValidationParent:
-		check.Message = err.Error()
-		baseapp.WriteJSON(w, http.StatusBadGateway, &check)
-	default:
-		check.Message = fmt.Sprintf("Policy is invalid. '%s'.", err)
+		validLocal, localStrErr := isValidLocalPolicy(requestPolicy)
+		if validLocal || remoteRef != nil {
+			check.Message = "Policy file is valid"
+			baseapp.WriteJSON(w, http.StatusOK, &check)
+			return
+		}
+
+		check.Message = fmt.Sprintf("Policy is invalid. '%s'.", localStrErr)
 		baseapp.WriteJSON(w, http.StatusUnprocessableEntity, &check)
-	}
-}
-
-func (h *Validator) validatePolicy(ctx context.Context, requestPolicy []byte) error {
-	remoteRef, err := appconfig.YAMLRemoteRefParser("", requestPolicy)
-	if err != nil || remoteRef != nil {
-		return err
-	}
-
-	child, err := parsePolicyFile(requestPolicy, nil)
-	if err != nil {
-		return err
-	}
-	if ref := child.ApprovalExtends(); ref != nil && h.PullOpts != nil {
-		if !slices.Contains(h.PullOpts.ValidationParents, *ref) {
-			return errors.New("approval_extends parent is not configured for validation")
-		}
-		logger := zerolog.Ctx(ctx).With().Interface("validation_parent", ref).Logger()
-		parent, err := h.loadParent(ctx, *ref)
-		if err != nil {
-			logger.Error().Err(err).Msg("Failed to load validation parent")
-			return errLoadValidationParent
-		}
-		parsed, err := parseParentPolicy(parent.Content, nil)
-		if err != nil {
-			logger.Error().Err(err).Msg("Failed to parse validation parent")
-			return errInvalidValidationParent
-		}
-		child = child.Extend(parsed)
-	}
-	_, err = child.Resolve()
-	return err
-}
-
-func (h *Validator) loadParent(ctx context.Context, ref appconfig.RemoteRef) (appconfig.Config, error) {
-	owner, repo, err := ref.SplitRemote()
-	if err != nil {
-		return appconfig.Config{}, err
-	}
-	var client *github.Client
-	return loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
-		if client == nil {
-			installation, err := h.Installations.GetByRepository(ctx, owner, repo)
-			if err != nil {
-				return appconfig.Config{}, err
-			}
-			installationClient, err := h.NewInstallationClient(installation.ID)
-			if err != nil {
-				return appconfig.Config{}, err
-			}
-			client = installationClient
-		}
-		return h.ConfigFetcher.Loader.LoadRemoteRef(ctx, client, owner, ref)
+		return
 	})
+}
+
+func isValidLocalPolicy(requestPolicy []byte) (bool, error) {
+	var policyConfig policy.Config
+	if err := yaml.UnmarshalStrict(requestPolicy, &policyConfig); err != nil {
+		return false, err
+	}
+
+	file, err := policy.Parse(&policyConfig, nil)
+	if err != nil {
+		return false, err
+	}
+	if file.ApprovalExtends() != nil {
+		return true, nil
+	}
+
+	_, err = file.Resolve()
+	return err == nil, err
 }
