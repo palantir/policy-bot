@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/google/go-github/v93/github"
 	"github.com/palantir/go-baseapp/baseapp"
 	"github.com/palantir/go-githubapp/appconfig"
 	"github.com/palantir/policy-bot/version"
@@ -86,20 +87,14 @@ func (h *Validator) validatePolicy(ctx context.Context, requestPolicy []byte) er
 			return errors.New("approval_extends parent is not configured for validation")
 		}
 		logger := zerolog.Ctx(ctx).With().Interface("validation_parent", ref).Logger()
-		parent, err := loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
-			return h.loadParent(ctx, *ref)
-		})
+		parent, err := h.loadParent(ctx, *ref)
 		if err != nil {
 			logger.Error().Err(err).Msg("Failed to load validation parent")
 			return errLoadValidationParent
 		}
-		parsed, err := parsePolicyFile(parent.Content, nil)
+		parsed, err := parseParentPolicy(parent.Content, nil)
 		if err != nil {
 			logger.Error().Err(err).Msg("Failed to parse validation parent")
-			return errInvalidValidationParent
-		}
-		if parsed.ApprovalExtends() != nil {
-			logger.Error().Msg("Validation parent must not extend another policy")
 			return errInvalidValidationParent
 		}
 		child = child.Extend(parsed)
@@ -113,13 +108,19 @@ func (h *Validator) loadParent(ctx context.Context, ref appconfig.RemoteRef) (ap
 	if err != nil {
 		return appconfig.Config{}, err
 	}
-	installation, err := h.Installations.GetByRepository(ctx, owner, repo)
-	if err != nil {
-		return appconfig.Config{}, err
-	}
-	client, err := h.NewInstallationClient(installation.ID)
-	if err != nil {
-		return appconfig.Config{}, err
-	}
-	return h.ConfigFetcher.Loader.LoadRemoteRef(ctx, client, owner, ref)
+	var client *github.Client
+	return loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
+		if client == nil {
+			installation, err := h.Installations.GetByRepository(ctx, owner, repo)
+			if err != nil {
+				return appconfig.Config{}, err
+			}
+			installationClient, err := h.NewInstallationClient(installation.ID)
+			if err != nil {
+				return appconfig.Config{}, err
+			}
+			client = installationClient
+		}
+		return h.ConfigFetcher.Loader.LoadRemoteRef(ctx, client, owner, ref)
+	})
 }

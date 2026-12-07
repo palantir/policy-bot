@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -69,9 +68,6 @@ type ConfigFetcher struct {
 	SeenPolicyCache *SeenPolicyCache
 }
 
-// A policy can extend exactly one other policy.
-const maxExtendsDepth = 1
-
 func (cf *ConfigFetcher) ConfigForRepositoryBranch(ctx context.Context, client *github.Client, owner, repository, branch string) FetchedConfig {
 	key := SeenPolicyKey{Owner: owner, Repository: repository, BaseBranch: branch}
 	c, err := loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
@@ -97,20 +93,15 @@ func (cf *ConfigFetcher) ConfigForRepositoryBranch(ctx context.Context, client *
 		return fc
 	}
 	fc.Config = &pc
-	cur, err := policy.Parse(&pc, cf.Options)
+	child, err := policy.Parse(&pc, cf.Options)
 	if err != nil {
 		fc.ParseError = fmt.Errorf("failed to parse policy %s: %w", source, err)
 		return fc
 	}
-	for depth := 0; cur.ApprovalExtends() != nil; depth++ {
-		if depth >= maxExtendsDepth {
-			fc.ParseError = fmt.Errorf("%s: parent policy must not extend another policy", fc.PolicyLocation())
-			return fc
-		}
-		remote := *cur.ApprovalExtends()
+	if ref := child.ApprovalExtends(); ref != nil {
 		parent, err := loadConfigWithRetry(ctx, func() (appconfig.Config, error) {
 			// The supplied client belongs to owner even when the child came from another owner.
-			return cf.Loader.LoadRemoteRef(ctx, client, owner, remote)
+			return cf.Loader.LoadRemoteRef(ctx, client, owner, *ref)
 		})
 		parentSource := PolicyLocation{Source: parent.Source, Path: parent.Path}
 		fc.Sources = append(fc.Sources, parentSource)
@@ -118,14 +109,14 @@ func (cf *ConfigFetcher) ConfigForRepositoryBranch(ctx context.Context, client *
 			fc.LoadError = fmt.Errorf("failed to load parent policy %s: %w", parentSource, err)
 			return fc
 		}
-		parsed, err := parsePolicyFile(parent.Content, cf.Options)
+		parsed, err := parseParentPolicy(parent.Content, cf.Options)
 		if err != nil {
 			fc.ParseError = fmt.Errorf("%s: failed to parse parent policy: %w", fc.PolicyLocation(), err)
 			return fc
 		}
-		cur = cur.Extend(parsed)
+		child = child.Extend(parsed)
 	}
-	resolved, err := cur.Resolve()
+	resolved, err := child.Resolve()
 	if err != nil {
 		fc.ParseError = fmt.Errorf("%s: %w", fc.PolicyLocation(), err)
 		return fc
@@ -142,11 +133,23 @@ func parsePolicyFile(content []byte, opts *policy.GlobalOptions) (*policy.File, 
 	return policy.Parse(&config, opts)
 }
 
+func parseParentPolicy(content []byte, opts *policy.GlobalOptions) (*policy.File, error) {
+	parent, err := parsePolicyFile(content, opts)
+	if err != nil {
+		return nil, err
+	}
+	if parent.ApprovalExtends() != nil {
+		return nil, errors.New("parent policy must not extend another policy")
+	}
+	return parent, nil
+}
+
 func loadConfigWithRetry(ctx context.Context, load func() (appconfig.Config, error)) (appconfig.Config, error) {
 	delay := time.Second
 	for retries := 0; ; retries++ {
 		c, err := load()
-		retryable := os.IsTimeout(err) || isServerError(err)
+		var timeout interface{ Timeout() bool }
+		retryable := (errors.As(err, &timeout) && timeout.Timeout()) || isServerError(err)
 		if !retryable || retries == 3 {
 			return c, err
 		}
