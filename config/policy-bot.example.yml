@@ -146,8 +146,8 @@ sessions:
 #   # The GitHub App must be installed on each parent repository with read access.
 #   validation_parents:
 #     - remote: example/review-policies
-#       path: shared.yml
-#       ref: main
+#       path: .policy.yml
+#       ref: develop
 #
 #   # Default options to use for all appoval rules processed by the server.
 #   # Policies can override these values with their own defaults or in individual
