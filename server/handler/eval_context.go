@@ -46,15 +46,6 @@ type EvalContext struct {
 
 	PullContext pull.Context
 	Config      FetchedConfig
-
-	// If true, store statuses in the Status and StatusContexts fields instead
-	// of posting them to GitHub. Only the last status is saved, so when this
-	// option is enabled, callers should check for a non-nil status after each
-	// method call. Status.Context is the first of StatusContexts, or nil if
-	// there are no contexts to post.
-	SkipPostStatus bool
-	Status         *github.RepoStatus
-	StatusContexts []string
 }
 
 // Evaluate runs the full process for evaluating a pull request.
@@ -197,7 +188,7 @@ func (ec *EvalContext) RunPostEvaluateActions(ctx context.Context, result common
 func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
 	logger := zerolog.Ctx(ctx)
 
-	if !ec.SkipPostStatus && !ec.PullContext.IsOpen() {
+	if !ec.PullContext.IsOpen() {
 		logger.Info().Msg("Skipping status update because PR state is not open")
 		return
 	}
@@ -207,7 +198,7 @@ func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
 		logger.Error().Err(err).Msg("Failed to find ruleset status checks")
 		// if the ruleset lookup fails, post a non-success result to the ruleset checks previously on the commit if
 		// they exist to prevent stale successes sticking around
-		if !ec.SkipPostStatus && state != "success" {
+		if state != "success" {
 			contexts = ec.addPreviousRulesetContexts(ctx, contexts)
 		}
 	}
@@ -225,7 +216,7 @@ func (ec *EvalContext) postRulesetError(ctx context.Context, message string) {
 	if !ec.Options.HasStatusCheck(StatusCheckRuleset) {
 		return
 	}
-	if !ec.SkipPostStatus && !ec.PullContext.IsOpen() {
+	if !ec.PullContext.IsOpen() {
 		logger.Info().Msg("Skipping status update because PR state is not open")
 		return
 	}
@@ -233,9 +224,7 @@ func (ec *EvalContext) postRulesetError(ctx context.Context, message string) {
 	contexts, err := ec.rulesetContexts(ctx)
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to find ruleset status checks")
-		if !ec.SkipPostStatus {
-			contexts = ec.addPreviousRulesetContexts(ctx, contexts)
-		}
+		contexts = ec.addPreviousRulesetContexts(ctx, contexts)
 	}
 	if len(contexts) == 0 {
 		return
@@ -244,8 +233,7 @@ func (ec *EvalContext) postRulesetError(ctx context.Context, message string) {
 	ec.postToContexts(ctx, "error", message, contexts)
 }
 
-// postToContexts posts a status for the evaluated PR to each context, or
-// stores it if SkipPostStatus is set.
+// postToContexts posts a status for the evaluated PR to each context.
 func (ec *EvalContext) postToContexts(ctx context.Context, state, message string, contexts []string) {
 	logger := zerolog.Ctx(ctx)
 
@@ -261,15 +249,6 @@ func (ec *EvalContext) postToContexts(ctx context.Context, state, message string
 		State:       &state,
 		Description: &message,
 		TargetURL:   &detailsURL,
-	}
-
-	if ec.SkipPostStatus {
-		if len(contexts) > 0 {
-			status.Context = new(contexts[0])
-		}
-		ec.Status = &status
-		ec.StatusContexts = contexts
-		return
 	}
 
 	if len(contexts) == 0 {

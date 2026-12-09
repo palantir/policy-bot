@@ -33,25 +33,32 @@ import (
 )
 
 func TestParseConfigSuppressesStatusForUnseenPolicy(t *testing.T) {
+	rp := &githubtest.ResponsePlayer{}
+	statuses := recordStatuses(rp, statusesPath)
+
 	ec := makeEvalContext(false)
+	ec.Client = newTestClient(t, rp)
 
 	evaluator, err := ec.ParseConfig(context.Background(), common.TriggerAll)
 	require.Error(t, err)
 	assert.Nil(t, evaluator)
-	assert.Nil(t, ec.Status)
+	assert.Empty(t, statuses.statuses)
 }
 
 func TestParseConfigPostsStatusForSeenPolicy(t *testing.T) {
+	rp := &githubtest.ResponsePlayer{}
+	statuses := recordStatuses(rp, statusesPath)
+
 	ec := makeEvalContext(true)
+	ec.Client = newTestClient(t, rp)
 
 	evaluator, err := ec.ParseConfig(context.Background(), common.TriggerAll)
 	require.Error(t, err)
 	assert.Nil(t, evaluator)
-	require.NotNil(t, ec.Status)
-	assert.Equal(t, "error", ec.Status.GetState())
-	assert.Equal(t, "policy-bot: main", ec.Status.GetContext())
-	assert.Contains(t, ec.Status.GetDescription(), "testorg/testrepo@main")
-	assert.Equal(t, []string{"policy-bot: main"}, ec.StatusContexts)
+	require.Len(t, statuses.statuses, 1)
+	assert.Equal(t, "error", statuses.statuses[0].GetState())
+	assert.Equal(t, "policy-bot: main", statuses.statuses[0].GetContext())
+	assert.Contains(t, statuses.statuses[0].GetDescription(), "testorg/testrepo@main")
 }
 
 type fakeRulesetChecks struct {
@@ -117,7 +124,6 @@ func TestPostStatus(t *testing.T) {
 			statuses := recordStatuses(rp, statusesPath)
 
 			ec := makeEvalContext(true)
-			ec.SkipPostStatus = false
 			ec.Client = newTestClient(t, rp)
 			ec.Options.StatusChecks = test.StatusChecks
 			ec.RulesetChecks = test.Rulesets
@@ -134,37 +140,12 @@ func TestPostStatus(t *testing.T) {
 	}
 }
 
-func TestPostStatusSkipPostStatus(t *testing.T) {
-	ec := makeEvalContext(true)
-	ec.Options.StatusChecks = []StatusCheckType{StatusCheckRuleset}
-
-	t.Run("rulesets", func(t *testing.T) {
-		ec.RulesetChecks = &fakeRulesetChecks{checks: []string{"policy-bot: ruleset:a", "policy-bot: ruleset:b"}}
-		ec.PostStatus(context.Background(), "pending", "waiting")
-
-		require.NotNil(t, ec.Status)
-		assert.Equal(t, "policy-bot: ruleset:a", ec.Status.GetContext())
-		assert.Equal(t, "pending", ec.Status.GetState())
-		assert.Equal(t, []string{"policy-bot: ruleset:a", "policy-bot: ruleset:b"}, ec.StatusContexts)
-	})
-
-	t.Run("noContexts", func(t *testing.T) {
-		ec.RulesetChecks = &fakeRulesetChecks{}
-		ec.PostStatus(context.Background(), "pending", "waiting")
-
-		require.NotNil(t, ec.Status)
-		assert.Nil(t, ec.Status.Context)
-		assert.Empty(t, ec.StatusContexts)
-	})
-}
-
 func TestPostStatusClosedPullRequest(t *testing.T) {
 	rp := &githubtest.ResponsePlayer{}
 	statuses := recordStatuses(rp, statusesPath)
 	rulesets := &fakeRulesetChecks{checks: []string{"policy-bot: ruleset:release"}}
 
 	ec := makeEvalContext(true)
-	ec.SkipPostStatus = false
 	ec.Client = newTestClient(t, rp)
 	ec.Options.StatusChecks = []StatusCheckType{StatusCheckBranch, StatusCheckRuleset}
 	ec.RulesetChecks = rulesets
@@ -235,7 +216,6 @@ func TestPostStatusRulesetLookupError(t *testing.T) {
 			combinedRule := rp.AddRule(githubtest.ExactPathMatcher(combinedPath), testResponses+test.Combined)
 
 			ec := makeEvalContext(true)
-			ec.SkipPostStatus = false
 			ec.Client = newTestClient(t, rp)
 			ec.Options.StatusChecks = test.StatusChecks
 			ec.RulesetChecks = newTestFinder()
@@ -255,29 +235,11 @@ func TestPostStatusRulesetLookupError(t *testing.T) {
 	}
 }
 
-func TestPostStatusRulesetLookupErrorSkipPostStatus(t *testing.T) {
-	rp := &githubtest.ResponsePlayer{}
-	statuses := recordStatuses(rp, statusesPath)
-	combinedRule := rp.AddRule(githubtest.ExactPathMatcher("/repos/testorg/testrepo/commits/abc123/status"), testResponses+"combined_status_ruleset_a.yml")
-
-	ec := makeEvalContext(true)
-	ec.Client = newTestClient(t, rp)
-	ec.Options.StatusChecks = []StatusCheckType{StatusCheckBranch, StatusCheckRuleset}
-	ec.RulesetChecks = &fakeRulesetChecks{err: errors.New("lookup failed")}
-
-	ec.PostStatus(context.Background(), "failure", "message")
-
-	assert.Equal(t, []string{"policy-bot: main"}, ec.StatusContexts)
-	assert.Empty(t, statuses.statuses)
-	assert.Zero(t, combinedRule.Count, "skipped statuses should not read previous statuses")
-}
-
 func TestEvaluateWithoutStatusContexts(t *testing.T) {
 	rp := &githubtest.ResponsePlayer{}
 	statuses := recordStatuses(rp, statusesPath)
 
 	ec := makeEvalContext(true)
-	ec.SkipPostStatus = false
 	ec.Client = newTestClient(t, rp)
 	ec.Options.StatusChecks = []StatusCheckType{StatusCheckRuleset}
 	ec.RulesetChecks = &fakeRulesetChecks{}
@@ -329,7 +291,6 @@ func TestEvaluateBaseChange(t *testing.T) {
 			statuses := recordStatuses(rp, statusesPath)
 
 			ec := makeEvalContext(true)
-			ec.SkipPostStatus = false
 			ec.Client = newTestClient(t, rp)
 			ec.Options.StatusChecks = test.StatusChecks
 			ec.RulesetChecks = &fakeRulesetChecks{checks: []string{"policy-bot: ruleset:release-branches"}}
@@ -406,7 +367,6 @@ func TestParseConfigPostsRulesetError(t *testing.T) {
 			statuses := recordStatuses(rp, statusesPath)
 
 			ec := makeEvalContext(false)
-			ec.SkipPostStatus = false
 			ec.Client = newTestClient(t, rp)
 			ec.Options.StatusChecks = test.StatusChecks
 			ec.RulesetChecks = test.Rulesets
@@ -436,7 +396,6 @@ func TestParseConfigPostsRulesetErrorLookupError(t *testing.T) {
 	rp.AddRule(githubtest.ExactPathMatcher(combinedPath), testResponses+"combined_status_ruleset_a.yml")
 
 	ec := makeEvalContext(false)
-	ec.SkipPostStatus = false
 	ec.Client = newTestClient(t, rp)
 	ec.Options.StatusChecks = []StatusCheckType{StatusCheckRuleset}
 	ec.RulesetChecks = newTestFinder()
@@ -469,17 +428,22 @@ func TestExtensionPolicyErrorSources(t *testing.T) {
 					return appconfig.Config{Content: []byte(test.parent), Source: "shared/policies@release", Path: "rules/parent.yml"}, nil
 				},
 			}}
+			rp := &githubtest.ResponsePlayer{}
+			statuses := recordStatuses(rp, statusesPath)
+
 			ec := makeEvalContext(false)
+			ec.Client = newTestClient(t, rp)
 			ec.Config = fetcher.ConfigForRepositoryBranch(context.Background(), nil, "example", "service", "main")
 			parsed, err := ec.ParseConfig(context.Background(), common.TriggerAll)
 			require.ErrorContains(t, err, test.message, "validation failures must reach the handler")
 			assert.Nil(t, parsed, "invalid policies must not be evaluated")
 			assert.Contains(t, err.Error(), "example/service@main", "diagnostic identifies the child repository")
 			assert.Contains(t, err.Error(), "child.yml", "diagnostic identifies the child file")
-			require.NotNil(t, ec.Status, "validation failures must post a status")
-			assert.Equal(t, "error", ec.Status.GetState(), "invalid policies post an error status")
-			assert.Contains(t, ec.Status.GetDescription(), "example/service@main", "status identifies the child repository")
-			assert.Contains(t, ec.Status.GetDescription(), "child.yml", "status identifies the child file")
+			require.Len(t, statuses.statuses, 1, "validation failures must post a status")
+			status := statuses.statuses[0]
+			assert.Equal(t, "error", status.GetState(), "invalid policies post an error status")
+			assert.Contains(t, status.GetDescription(), "example/service@main", "status identifies the child repository")
+			assert.Contains(t, status.GetDescription(), "child.yml", "status identifies the child file")
 			if test.parent != "" {
 				assert.Contains(t, err.Error(), "shared/policies@release", "diagnostic identifies the parent repository")
 				assert.Contains(t, err.Error(), "rules/parent.yml", "diagnostic identifies the parent file")
@@ -503,7 +467,6 @@ func makeEvalContext(seenPolicy bool) *EvalContext {
 			BranchBaseName: "main",
 			BranchHeadName: "feature",
 		},
-		SkipPostStatus: true,
 		Config: FetchedConfig{
 			LoadError:  errors.New("request failed"),
 			Sources:    []PolicyLocation{{Source: "testorg/testrepo@main", Path: ".policy.yml"}},
