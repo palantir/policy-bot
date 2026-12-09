@@ -90,8 +90,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Siblings: map[string][]string{"release/2.x": {rulesetA}, "release/3.x": nil},
 			Pulls:    "pulls_for_commit_siblings.yml",
 			Expected: []postedStatus{
-				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 			},
 		},
 		"multipleConflicts": {
@@ -99,8 +99,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Siblings: map[string][]string{"release/2.x": {rulesetA}, "release/3.x": {rulesetA}},
 			Pulls:    "pulls_for_commit_siblings.yml",
 			Expected: []postedStatus{
-				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x) and 1 more; use a separate head commit per branch"},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x) and 1 more; use a separate head commit per branch"},
 			},
 		},
 		"partialOverlap": {
@@ -108,9 +108,9 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Siblings: map[string][]string{"release/2.x": {rulesetB}, "release/3.x": nil},
 			Pulls:    "pulls_for_commit_siblings.yml",
 			Expected: []postedStatus{
-				{rulesetB, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 				{"policy-bot: main", "success", "approved"},
 				{rulesetA, "success", "approved"},
+				{rulesetB, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 			},
 		},
 		"filtersPullRequests": {
@@ -119,8 +119,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Own:   []string{rulesetA},
 			Pulls: "pulls_for_commit_mixed.yml",
 			Expected: []postedStatus{
-				{rulesetA, "pending", "Head commit is shared with #46 (release/3.x); use a separate head commit per branch"},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "pending", "Head commit is shared with #46 (release/3.x); use a separate head commit per branch"},
 			},
 			Lookups: []string{"main", "release/3.x"},
 		},
@@ -129,8 +129,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Siblings: map[string][]string{"release/2.x": {rulesetA}},
 			Pulls:    "pulls_for_commit_paginated.yml",
 			Expected: []postedStatus{
-				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 			},
 			PullsCount: 2,
 		},
@@ -138,8 +138,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Own:   []string{rulesetA},
 			Pulls: "pulls_for_commit_endless.yml",
 			Expected: []postedStatus{
-				{rulesetA, "error", checkError},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "error", checkError},
 			},
 			PullsCount: maxSharedHeadPages,
 		},
@@ -147,8 +147,8 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Own:   []string{rulesetA},
 			Pulls: "server_error.yml",
 			Expected: []postedStatus{
-				{rulesetA, "error", checkError},
 				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "error", checkError},
 			},
 			PullsCount: 1,
 		},
@@ -158,9 +158,9 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 			Errs:     map[string]error{"release/3.x": errors.New("lookup failed")},
 			Pulls:    "pulls_for_commit_siblings.yml",
 			Expected: []postedStatus{
+				{"policy-bot: main", "success", "approved"},
 				{rulesetA, "error", checkError},
 				{rulesetB, "error", checkError},
-				{"policy-bot: main", "success", "approved"},
 			},
 		},
 		"rulesetOnly": {

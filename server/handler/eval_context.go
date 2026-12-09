@@ -183,38 +183,17 @@ func (ec *EvalContext) RunPostEvaluateActions(ctx context.Context, result common
 	}
 }
 
+// statusUpdate is a status to post for the evaluated PR.
+type statusUpdate struct {
+	context     string
+	state       string
+	description string
+}
+
 // PostStatus posts a status for the evaluated PR to every enabled status
-// context. If there are no contexts, nothing is posted. Ruleset contexts that
-// can't be successful because another open PR shares the head commit get the
-// state from headConflicts instead of success.
+// context. If there are no contexts, nothing is posted.
 func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
-	logger := zerolog.Ctx(ctx)
-
-	if !ec.PullContext.IsOpen() {
-		logger.Info().Msg("Skipping status update because PR state is not open")
-		return
-	}
-
-	branch, rulesets, err := ec.statusContexts(ctx)
-	if err != nil {
-		logger.Error().Err(err).Msg("Failed to find ruleset status checks")
-		// if the ruleset lookup fails, post a non-success result to the ruleset checks previously on the commit if
-		// they exist to prevent stale successes sticking around
-		if state != "success" {
-			rulesets = ec.addPreviousRulesetContexts(ctx, rulesets)
-		}
-	}
-
-	if state == "success" && len(rulesets) > 0 {
-		var held []string
-		var heldState, description string
-		rulesets, held, heldState, description = ec.headConflicts(ctx, rulesets)
-		if len(held) > 0 {
-			ec.postToContexts(ctx, heldState, description, held)
-		}
-	}
-
-	ec.postToContexts(ctx, state, message, append(branch, rulesets...))
+	ec.postStatuses(ctx, ec.planStatuses(ctx, state, message, true))
 }
 
 // postRulesetError posts an error to the ruleset checks of a base branch that
@@ -222,86 +201,100 @@ func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
 // so otherwise a success posted for another branch on the same commit could
 // satisfy this one. The per-branch check is not posted.
 func (ec *EvalContext) postRulesetError(ctx context.Context, message string) {
-	logger := zerolog.Ctx(ctx)
-
-	if !ec.Options.HasStatusCheck(StatusCheckRuleset) {
-		return
-	}
-	if !ec.PullContext.IsOpen() {
-		logger.Info().Msg("Skipping status update because PR state is not open")
-		return
-	}
-
-	contexts, err := ec.rulesetContexts(ctx)
-	if err != nil {
-		logger.Error().Err(err).Msg("Failed to find ruleset status checks")
-		contexts = ec.addPreviousRulesetContexts(ctx, contexts)
-	}
-	if len(contexts) == 0 {
-		return
-	}
-
-	ec.postToContexts(ctx, "error", message, contexts)
+	ec.postStatuses(ctx, ec.planStatuses(ctx, "error", message, false))
 }
 
-// postToContexts posts a status for the evaluated PR to each context.
-func (ec *EvalContext) postToContexts(ctx context.Context, state, message string, contexts []string) {
+// planStatuses returns the statuses to post for the PR to report state and
+// message on every enabled status context. If includeBranch is false, only the
+// ruleset contexts are included. Nothing is planned for PRs that are not open.
+func (ec *EvalContext) planStatuses(ctx context.Context, state, message string, includeBranch bool) []statusUpdate {
+	logger := zerolog.Ctx(ctx)
+
+	if !ec.PullContext.IsOpen() {
+		logger.Info().Msg("Skipping status update because PR state is not open")
+		return nil
+	}
+
+	var updates []statusUpdate
+	if includeBranch && ec.Options.HasStatusCheck(StatusCheckBranch) {
+		base, _ := ec.PullContext.Branches()
+		updates = append(updates, statusUpdate{ec.Options.BranchStatusContext(base), state, message})
+		if ec.Options.PostInsecureStatusChecks {
+			updates = append(updates, statusUpdate{ec.Options.StatusCheckContext, state, message})
+		}
+	}
+	if ec.Options.HasStatusCheck(StatusCheckRuleset) {
+		updates = append(updates, ec.planRulesetStatuses(ctx, state, message)...)
+	}
+
+	if len(updates) == 0 {
+		base, _ := ec.PullContext.Branches()
+		logger.Debug().Msgf("No status checks to post for base branch %q", base)
+	}
+	return updates
+}
+
+// planRulesetStatuses returns the statuses to post to the ruleset contexts of
+// the PR's base branch. A ruleset context gets a state other than the requested
+// success if a success could satisfy another branch:
+//
+//   - If the ruleset lookup fails, success isn't posted to any ruleset context.
+//     Any other state replaces the ruleset statuses already on the head commit,
+//     so that a disapproval or revoked approval does not leave a stale success.
+//   - Contexts that another open PR with the same head commit needs get the
+//     state from headConflicts.
+func (ec *EvalContext) planRulesetStatuses(ctx context.Context, state, message string) []statusUpdate {
+	contexts, err := ec.rulesetContexts(ctx)
+	if err != nil {
+		zerolog.Ctx(ctx).Error().Err(err).Msg("Failed to find ruleset status checks")
+		if state == "success" {
+			return nil
+		}
+		contexts = ec.previousRulesetContexts(ctx)
+	}
+
+	var held []string
+	var heldState, heldDescription string
+	if state == "success" && len(contexts) > 0 {
+		held, heldState, heldDescription = ec.headConflicts(ctx, contexts)
+	}
+
+	var updates []statusUpdate
+	for _, c := range contexts {
+		if slices.ContainsFunc(updates, func(u statusUpdate) bool { return u.context == c }) {
+			continue
+		}
+		if slices.Contains(held, c) {
+			updates = append(updates, statusUpdate{c, heldState, heldDescription})
+		} else {
+			updates = append(updates, statusUpdate{c, state, message})
+		}
+	}
+	return updates
+}
+
+// postStatuses posts each status for the evaluated PR.
+func (ec *EvalContext) postStatuses(ctx context.Context, updates []statusUpdate) {
 	logger := zerolog.Ctx(ctx)
 
 	owner := ec.PullContext.RepositoryOwner()
 	repo := ec.PullContext.RepositoryName()
 	sha := ec.PullContext.HeadSHA()
-	base, _ := ec.PullContext.Branches()
 
 	publicURL := strings.TrimSuffix(ec.PublicURL, "/")
 	detailsURL := fmt.Sprintf("%s/details/%s/%s/%d", publicURL, owner, repo, ec.PullContext.Number())
 
-	status := github.RepoStatus{
-		State:       &state,
-		Description: &message,
-		TargetURL:   &detailsURL,
-	}
-
-	if len(contexts) == 0 {
-		logger.Debug().Msgf("No status checks to post for base branch %q", base)
-		return
-	}
-
-	for _, c := range contexts {
-		status.Context = new(c)
+	for _, u := range updates {
+		status := github.RepoStatus{
+			Context:     new(u.context),
+			State:       new(u.state),
+			Description: new(u.description),
+			TargetURL:   &detailsURL,
+		}
 		if err := PostStatus(ctx, ec.Client, owner, repo, sha, status); err != nil {
 			logger.Err(err).Msg("Failed to post repo status")
 		}
 	}
-	if ec.Options.PostInsecureStatusChecks {
-		status.Context = new(ec.Options.StatusCheckContext)
-		if err := PostStatus(ctx, ec.Client, owner, repo, sha, status); err != nil {
-			logger.Err(err).Msg("Failed to post insecure repo status")
-		}
-	}
-}
-
-// statusContexts returns the de-duplicated branch and ruleset status contexts
-// to post for the pull request, based on the enabled status check types. If the
-// ruleset lookup fails, no ruleset contexts are returned with the error.
-func (ec *EvalContext) statusContexts(ctx context.Context) (branch, rulesets []string, err error) {
-	base, _ := ec.PullContext.Branches()
-
-	if ec.Options.HasStatusCheck(StatusCheckBranch) {
-		branch = append(branch, ec.Options.BranchStatusContext(base))
-	}
-	if ec.Options.HasStatusCheck(StatusCheckRuleset) {
-		checks, err := ec.rulesetContexts(ctx)
-		if err != nil {
-			return branch, nil, err
-		}
-		for _, c := range checks {
-			if !slices.Contains(branch, c) && !slices.Contains(rulesets, c) {
-				rulesets = append(rulesets, c)
-			}
-		}
-	}
-	return branch, rulesets, nil
 }
 
 // rulesetContexts returns the ruleset checks to post for the pull request's
@@ -316,13 +309,11 @@ func (ec *EvalContext) rulesetContexts(ctx context.Context) ([]string, error) {
 	return ec.RulesetChecks.RequiredChecks(ctx, ec.Client, owner, repo, base)
 }
 
-// addPreviousRulesetContexts adds the ruleset contexts that already have a
-// status on the head commit. It is used when the ruleset lookup fails: a
-// success can't be posted without the rules, but any other state can safely
-// replace previous ruleset checks, so that a disapproval or revoked approval
-// does not leave a stale success. Statuses are matched by prefix only, because
-// posting a state other than success is safe regardless of who posted before.
-func (ec *EvalContext) addPreviousRulesetContexts(ctx context.Context, contexts []string) []string {
+// previousRulesetContexts returns the sorted ruleset contexts that already have
+// a status on the head commit, for use when the ruleset lookup fails. Statuses
+// are matched by prefix only, because posting a state other than success is
+// safe regardless of who posted before.
+func (ec *EvalContext) previousRulesetContexts(ctx context.Context) []string {
 	owner := ec.PullContext.RepositoryOwner()
 	repo := ec.PullContext.RepositoryName()
 	sha := ec.PullContext.HeadSHA()
@@ -334,7 +325,7 @@ func (ec *EvalContext) addPreviousRulesetContexts(ctx context.Context, contexts 
 		combined, res, err := ec.Client.Repositories.GetCombinedStatus(ctx, owner, repo, sha, opts)
 		if err != nil {
 			zerolog.Ctx(ctx).Error().Err(err).Msg("Failed to find previous ruleset status checks")
-			return contexts
+			return nil
 		}
 		for _, s := range combined.Statuses {
 			if c := s.GetContext(); strings.HasPrefix(c, prefix) {
@@ -348,10 +339,5 @@ func (ec *EvalContext) addPreviousRulesetContexts(ctx context.Context, contexts 
 	}
 
 	slices.Sort(previous)
-	for _, c := range previous {
-		if !slices.Contains(contexts, c) {
-			contexts = append(contexts, c)
-		}
-	}
-	return contexts
+	return previous
 }

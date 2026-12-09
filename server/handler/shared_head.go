@@ -35,17 +35,16 @@ const (
 	maxStatusDescription = 140
 )
 
-// headConflicts splits contexts into those that can be posted as successful and
-// those held back because another open pull request with the same head commit
-// targets a different branch that requires them, with the state and description
-// to post to the held contexts instead. Ruleset checks are shared by all
-// branches in a ruleset, so a success posted for this pull request would also
-// satisfy the other pull request. If the check fails, all of the contexts are
-// held with an error.
-func (ec *EvalContext) headConflicts(ctx context.Context, contexts []string) (allowed, held []string, state, description string) {
-	fail := func(err error) ([]string, []string, string, string) {
+// headConflicts returns the contexts that can't be posted as successful because
+// another open pull request with the same head commit targets a different
+// branch that requires them, with the state and description to post to them
+// instead. Ruleset checks are shared by all branches in a ruleset, so a success
+// posted for this pull request would also satisfy the other pull request. If
+// the check fails, all of the contexts are held with an error.
+func (ec *EvalContext) headConflicts(ctx context.Context, contexts []string) (held []string, state, description string) {
+	fail := func(err error) ([]string, string, string) {
 		zerolog.Ctx(ctx).Error().Err(err).Msg("Failed to check for pull requests sharing the head commit")
-		return nil, contexts, "error", "Failed to check for pull requests sharing this head commit"
+		return contexts, "error", "Failed to check for pull requests sharing this head commit"
 	}
 
 	siblings, err := ec.sharedHeadPulls(ctx)
@@ -75,19 +74,17 @@ func (ec *EvalContext) headConflicts(ctx context.Context, contexts []string) (al
 		}
 	}
 	if len(conflicts) == 0 {
-		return contexts, nil, "", ""
+		return nil, "", ""
 	}
 
 	for _, c := range contexts {
 		if slices.Contains(required, c) {
 			held = append(held, c)
-		} else {
-			allowed = append(allowed, c)
 		}
 	}
 	description = conflictDescription(conflicts)
 	zerolog.Ctx(ctx).Info().Strs("contexts", held).Msgf("Not posting success: %s", description)
-	return allowed, held, "pending", description
+	return held, "pending", description
 }
 
 // sharedHeadPulls returns the other open pull requests in the repository with

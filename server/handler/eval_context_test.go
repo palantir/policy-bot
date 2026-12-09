@@ -153,6 +153,46 @@ func TestPostStatus(t *testing.T) {
 	}
 }
 
+func TestPostStatusInsecure(t *testing.T) {
+	type posted struct{ context, state string }
+
+	t.Run("postedWithBranch", func(t *testing.T) {
+		rp := &githubtest.ResponsePlayer{}
+		statuses := recordStatuses(rp, statusesPath)
+
+		ec := makeEvalContext(true)
+		ec.Client = newTestClient(t, rp)
+		ec.Options.PostInsecureStatusChecks = true
+
+		ec.PostStatus(context.Background(), "success", "approved")
+
+		var actual []posted
+		for _, s := range statuses.statuses {
+			actual = append(actual, posted{s.GetContext(), s.GetState()})
+		}
+		assert.Equal(t, []posted{{"policy-bot: main", "success"}, {"policy-bot", "success"}}, actual)
+	})
+
+	t.Run("notPostedForRulesetError", func(t *testing.T) {
+		rp := &githubtest.ResponsePlayer{}
+		statuses := recordStatuses(rp, statusesPath)
+
+		// Validate rejects this combination, but the ruleset error must not
+		// depend on it
+		ec := makeEvalContext(false)
+		ec.Client = newTestClient(t, rp)
+		ec.Options.StatusChecks = []StatusCheckType{StatusCheckBranch, StatusCheckRuleset}
+		ec.Options.PostInsecureStatusChecks = true
+		ec.RulesetChecks = &fakeRulesetChecks{checks: []string{"policy-bot: ruleset:release-branches"}}
+		ec.Config = FetchedConfig{Sources: []PolicyLocation{{Source: "testorg/testrepo@main", Path: ".policy.yml"}}}
+
+		_, err := ec.ParseConfig(context.Background(), common.TriggerAll)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"policy-bot: ruleset:release-branches"}, statuses.contexts())
+	})
+}
+
 func TestPostStatusClosedPullRequest(t *testing.T) {
 	rp := &githubtest.ResponsePlayer{}
 	statuses := recordStatuses(rp, statusesPath)
