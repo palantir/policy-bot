@@ -162,7 +162,7 @@ func (f *RulesetCheckFinder) selectChecks(ctx context.Context, rules []*github.R
 			}
 
 			if reason != "" {
-				logger.Info().
+				logger.Warn().
 					Str("context", check.Context).
 					Int64("ruleset_id", rule.RulesetID).
 					Str("ruleset_name", rulesetName).
