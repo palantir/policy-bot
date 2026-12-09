@@ -1419,6 +1419,28 @@ approvals.** Assume that a PR targeting one branch in a ruleset, if approved,
 could be merged into another branch in the ruleset. Use a shared or remote
 policy so that all branches in a ruleset use the same policy.
 
+**Pull requests that share a head commit:** ruleset checks are statuses on the
+head commit, so a success for one pull request would satisfy every other pull
+request with the same head commit. While another open pull request with the
+same head commit targets a different branch that requires the same ruleset
+check, `policy-bot` posts `pending` instead of success, with a description that
+names the other pull request:
+
+```
+Head commit is shared with #43 (release/2.x); use a separate head commit per branch
+```
+
+To resolve this, either:
+
+- Give each pull request its own head commit, for example by opening one of
+  them from a separate branch with a cherry-picked or empty commit. Pushing to a
+  head branch that both pull requests use does not help, because both heads
+  change.
+- Close the other pull request, or retarget it to a branch outside the ruleset.
+
+Then re-trigger `policy-bot` with a comment on the pull request or by opening
+its details page.
+
 #### Security requirements <!-- omit in toc -->
 
 The guarantees above depend on each ruleset that requires a `policy-bot`

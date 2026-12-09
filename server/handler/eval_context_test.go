@@ -65,10 +65,22 @@ type fakeRulesetChecks struct {
 	checks []string
 	err    error
 	calls  int
+
+	// byBranch and errs override checks and err for specific branches
+	byBranch map[string][]string
+	errs     map[string]error
+	branches []string
 }
 
 func (f *fakeRulesetChecks) RequiredChecks(ctx context.Context, client *github.Client, owner, repo, branch string) ([]string, error) {
 	f.calls++
+	f.branches = append(f.branches, branch)
+	if err, ok := f.errs[branch]; ok {
+		return nil, err
+	}
+	if checks, ok := f.byBranch[branch]; ok {
+		return checks, nil
+	}
 	return f.checks, f.err
 }
 
@@ -122,6 +134,7 @@ func TestPostStatus(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rp := &githubtest.ResponsePlayer{}
 			statuses := recordStatuses(rp, statusesPath)
+			rp.AddRule(githubtest.ExactPathMatcher(pullsForCommitPath), testResponses+"pulls_for_commit_self.yml")
 
 			ec := makeEvalContext(true)
 			ec.Client = newTestClient(t, rp)
@@ -289,6 +302,7 @@ func TestEvaluateBaseChange(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rp := &githubtest.ResponsePlayer{}
 			statuses := recordStatuses(rp, statusesPath)
+			rp.AddRule(githubtest.ExactPathMatcher(pullsForCommitPath), testResponses+"pulls_for_commit_self.yml")
 
 			ec := makeEvalContext(true)
 			ec.Client = newTestClient(t, rp)

@@ -184,7 +184,9 @@ func (ec *EvalContext) RunPostEvaluateActions(ctx context.Context, result common
 }
 
 // PostStatus posts a status for the evaluated PR to every enabled status
-// context. If there are no contexts, nothing is posted.
+// context. If there are no contexts, nothing is posted. Ruleset contexts that
+// can't be successful because another open PR shares the head commit get the
+// state from headConflicts instead of success.
 func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
 	logger := zerolog.Ctx(ctx)
 
@@ -193,17 +195,26 @@ func (ec *EvalContext) PostStatus(ctx context.Context, state, message string) {
 		return
 	}
 
-	contexts, err := ec.statusContexts(ctx)
+	branch, rulesets, err := ec.statusContexts(ctx)
 	if err != nil {
 		logger.Error().Err(err).Msg("Failed to find ruleset status checks")
 		// if the ruleset lookup fails, post a non-success result to the ruleset checks previously on the commit if
 		// they exist to prevent stale successes sticking around
 		if state != "success" {
-			contexts = ec.addPreviousRulesetContexts(ctx, contexts)
+			rulesets = ec.addPreviousRulesetContexts(ctx, rulesets)
 		}
 	}
 
-	ec.postToContexts(ctx, state, message, contexts)
+	if state == "success" && len(rulesets) > 0 {
+		var held []string
+		var heldState, description string
+		rulesets, held, heldState, description = ec.headConflicts(ctx, rulesets)
+		if len(held) > 0 {
+			ec.postToContexts(ctx, heldState, description, held)
+		}
+	}
+
+	ec.postToContexts(ctx, state, message, append(branch, rulesets...))
 }
 
 // postRulesetError posts an error to the ruleset checks of a base branch that
@@ -270,29 +281,27 @@ func (ec *EvalContext) postToContexts(ctx context.Context, state, message string
 	}
 }
 
-// statusContexts returns the de-duplicated status contexts to post for the pull
-// request, based on the enabled status check types. If the ruleset lookup
-// fails, the returned contexts exclude all ruleset checks and the error is
-// returned with them.
-func (ec *EvalContext) statusContexts(ctx context.Context) ([]string, error) {
+// statusContexts returns the de-duplicated branch and ruleset status contexts
+// to post for the pull request, based on the enabled status check types. If the
+// ruleset lookup fails, no ruleset contexts are returned with the error.
+func (ec *EvalContext) statusContexts(ctx context.Context) (branch, rulesets []string, err error) {
 	base, _ := ec.PullContext.Branches()
 
-	var contexts []string
 	if ec.Options.HasStatusCheck(StatusCheckBranch) {
-		contexts = append(contexts, ec.Options.BranchStatusContext(base))
+		branch = append(branch, ec.Options.BranchStatusContext(base))
 	}
 	if ec.Options.HasStatusCheck(StatusCheckRuleset) {
 		checks, err := ec.rulesetContexts(ctx)
 		if err != nil {
-			return contexts, err
+			return branch, nil, err
 		}
 		for _, c := range checks {
-			if !slices.Contains(contexts, c) {
-				contexts = append(contexts, c)
+			if !slices.Contains(branch, c) && !slices.Contains(rulesets, c) {
+				rulesets = append(rulesets, c)
 			}
 		}
 	}
-	return contexts, nil
+	return branch, rulesets, nil
 }
 
 // rulesetContexts returns the ruleset checks to post for the pull request's
