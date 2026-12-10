@@ -94,6 +94,15 @@ func TestPostStatusHeadConflicts(t *testing.T) {
 				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
 			},
 		},
+		"conflictCaseVariant": {
+			Own:      []string{rulesetA},
+			Siblings: map[string][]string{"release/2.x": {"policy-bot: ruleset:A"}, "release/3.x": nil},
+			Pulls:    "pulls_for_commit_siblings.yml",
+			Expected: []postedStatus{
+				{"policy-bot: main", "success", "approved"},
+				{rulesetA, "pending", "Head commit is shared with #43 (release/2.x); use a separate head commit per branch"},
+			},
+		},
 		"multipleConflicts": {
 			Own:      []string{rulesetA},
 			Siblings: map[string][]string{"release/2.x": {rulesetA}, "release/3.x": {rulesetA}},

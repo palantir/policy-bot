@@ -133,7 +133,8 @@ func (f *RulesetCheckFinder) selectChecks(ctx context.Context, rules []*github.R
 	// check for branches the organization ruleset does not protect
 	topScope := make(map[string]int)
 	for _, rs := range rulesets {
-		topScope[rs.name] = max(topScope[rs.name], rs.scope)
+		key := strings.ToLower(rs.name)
+		topScope[key] = max(topScope[key], rs.scope)
 	}
 
 	var checks []string
@@ -157,7 +158,7 @@ func (f *RulesetCheckFinder) selectChecks(ctx context.Context, rules []*github.R
 				reason = ignoreReasonUnknownRuleset
 			case requiredName != rulesetName:
 				reason = ignoreReasonNameMismatch
-			case ruleset.scope < topScope[rulesetName]:
+			case ruleset.scope < topScope[strings.ToLower(rulesetName)]:
 				reason = ignoreReasonShadowed
 			}
 

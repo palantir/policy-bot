@@ -66,9 +66,12 @@ func (ec *EvalContext) headConflicts(ctx context.Context, contexts []string) (he
 			if checks, err = ec.RulesetChecks.RequiredChecks(ctx, ec.Client, owner, repo, base); err != nil {
 				return fail(errors.Wrapf(err, "failed to find ruleset status checks for pull request #%d", pr.GetNumber()))
 			}
+			for i, c := range checks {
+				checks[i] = strings.ToLower(c)
+			}
 			checksByBase[base] = checks
 		}
-		if slices.ContainsFunc(contexts, func(c string) bool { return slices.Contains(checks, c) }) {
+		if slices.ContainsFunc(contexts, func(c string) bool { return slices.Contains(checks, strings.ToLower(c)) }) {
 			conflicts = append(conflicts, pr)
 			required = append(required, checks...)
 		}
@@ -78,7 +81,7 @@ func (ec *EvalContext) headConflicts(ctx context.Context, contexts []string) (he
 	}
 
 	for _, c := range contexts {
-		if slices.Contains(required, c) {
+		if slices.Contains(required, strings.ToLower(c)) {
 			held = append(held, c)
 		}
 	}

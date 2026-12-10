@@ -139,6 +139,11 @@ func TestRulesetCheckFinder(t *testing.T) {
 			Rulesets: "rulesets_org_repo_same_name.yml",
 			Ignored:  map[string]int{ignoreReasonShadowed: 1},
 		},
+		"repoShadowedByOrgCaseVariant": {
+			Rules:    "rules_id2_release_branches_case_variant.yml",
+			Rulesets: "rulesets_org_repo_case_variant.yml",
+			Ignored:  map[string]int{ignoreReasonShadowed: 1},
+		},
 		"orgPostedWhenRepoUsesSameName": {
 			Rules:    "rules_id1_release_branches.yml",
 			Rulesets: "rulesets_org_repo_same_name.yml",
