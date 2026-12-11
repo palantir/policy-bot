@@ -1,0 +1,22 @@
+- status: 200
+  body: |
+    [
+      {
+        "number": 42,
+        "state": "open",
+        "head": {"sha": "abc123", "ref": "feature", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}},
+        "base": {"ref": "main", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}}
+      },
+      {
+        "number": 43,
+        "state": "open",
+        "head": {"sha": "abc123", "ref": "feature", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}},
+        "base": {"ref": "release/2.x", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}}
+      },
+      {
+        "number": 44,
+        "state": "open",
+        "head": {"sha": "abc123", "ref": "other-feature", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}},
+        "base": {"ref": "release/3.x", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}}
+      }
+    ]
