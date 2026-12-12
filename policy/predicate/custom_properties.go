@@ -182,7 +182,7 @@ func (pred CustomPropertyMatchesNoneOf) Evaluate(ctx context.Context, prctx pull
 	return &predicateResult, nil
 }
 
-func (pred CustomPropertyIsNotNull) Trigger() common.Trigger     { return common.TriggerStatic }
-func (pred CustomPropertyIsNull) Trigger() common.Trigger        { return common.TriggerStatic }
-func (pred CustomPropertyMatchesAnyOf) Trigger() common.Trigger  { return common.TriggerStatic }
-func (pred CustomPropertyMatchesNoneOf) Trigger() common.Trigger { return common.TriggerStatic }
+func (pred CustomPropertyIsNotNull) Trigger() common.Trigger     { return common.TriggerCustomPropertyValues }
+func (pred CustomPropertyIsNull) Trigger() common.Trigger        { return common.TriggerCustomPropertyValues }
+func (pred CustomPropertyMatchesAnyOf) Trigger() common.Trigger  { return common.TriggerCustomPropertyValues }
+func (pred CustomPropertyMatchesNoneOf) Trigger() common.Trigger { return common.TriggerCustomPropertyValues }
