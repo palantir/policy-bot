@@ -45,19 +45,11 @@ func (h *PullRequestReview) Handle(ctx context.Context, eventType, deliveryID st
 	}
 
 	pr := event.GetPullRequest()
-	repo := event.GetRepo()
-	owner := repo.GetOwner().GetLogin()
-	number := event.GetPullRequest().GetNumber()
 	installationID := githubapp.GetInstallationIDFromEvent(&event)
 
 	ctx, logger := h.PreparePRContext(ctx, installationID, pr)
 
-	evalCtx, err := h.NewEvalContext(ctx, installationID, pull.Locator{
-		Owner:  owner,
-		Repo:   repo.GetName(),
-		Number: number,
-		Value:  pr,
-	})
+	evalCtx, err := h.NewEvalContext(ctx, installationID, h.webhookLocator(event.GetRepo(), pr))
 	if err != nil {
 		return err
 	}

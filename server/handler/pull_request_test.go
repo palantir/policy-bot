@@ -29,11 +29,24 @@ func TestPullRequestTrigger(t *testing.T) {
 	policyTrigger := common.TriggerCommit | common.TriggerReview
 
 	tests := map[string]struct {
-		Payload     string
-		Trigger     common.Trigger
-		Handled     bool
-		MatchPolicy bool
+		Payload      string
+		Trigger      common.Trigger
+		Handled      bool
+		MatchPolicy  bool
+		UseStackBase bool
 	}{
+		"editedStack": {
+			Payload:      `{"action":"edited","pull_request":{"stack":{"base":{"ref":"main"}}}}`,
+			UseStackBase: true,
+			Trigger:      common.TriggerAll,
+			Handled:      true,
+			MatchPolicy:  true,
+		},
+		"editedStackDisabled": {
+			Payload: `{"action":"edited","pull_request":{"stack":{"base":{"ref":"main"}}}}`,
+			Trigger: common.TriggerPullRequest,
+			Handled: true,
+		},
 		"editedBase": {
 			Payload:     `{"action": "edited", "changes": {"base": {"ref": {"from": "main"}, "sha": {"from": "abc123"}}}}`,
 			Trigger:     common.TriggerAll,
@@ -72,7 +85,7 @@ func TestPullRequestTrigger(t *testing.T) {
 			var event github.PullRequestEvent
 			require.NoError(t, json.Unmarshal([]byte(test.Payload), &event))
 
-			trigger, ok := pullRequestTrigger(&event)
+			trigger, ok := pullRequestTrigger(&event, test.UseStackBase)
 			assert.Equal(t, test.Handled, ok)
 			if !test.Handled {
 				return

@@ -16,10 +16,12 @@ package pull
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -438,6 +440,222 @@ func TestBranches(t *testing.T) {
 	assert.Equal(t, "test-branch", head, "head branch was not correctly set")
 }
 
+func TestStackBaseDisabled(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Base.Ref = new("lower-layer")
+	pr.Stack = &github.PullRequestStack{Base: &github.PullRequestStackBase{Ref: "develop"}}
+	ctx := makeContext(t, &ResponsePlayer{}, pr, nil)
+	base, _ := ctx.Branches()
+	assert.Equal(t, "lower-layer", base)
+}
+
+func TestStackTarget(t *testing.T) {
+	for _, source := range []string{"webhook", "REST lookup"} {
+		t.Run(source, func(t *testing.T) {
+			pr := defaultTestPR()
+			pr.Base.Ref = new("lower-layer")
+			pr.Stack = &github.PullRequestStack{
+				Base: &github.PullRequestStackBase{Ref: "develop"},
+			}
+			response, err := json.Marshal(pr)
+			require.NoError(t, err)
+
+			lookup := &Rule{
+				Matcher:   ExactPathMatcher("/repos/testorg/testrepo/pulls/123"),
+				responses: []SavedResponse{{Status: http.StatusOK, Body: string(response)}},
+			}
+			if source == "REST lookup" {
+				pr.ChangedFiles = nil
+				pr.Stack = nil
+			}
+			ctx := makeContextWithStackBase(t, &ResponsePlayer{Rules: []*Rule{lookup}}, pr, nil, true)
+			base, head := ctx.Branches()
+			assert.Equal(t, "develop", base)
+			assert.Equal(t, "test-branch", head)
+			assert.Equal(t, pr.GetHead().GetSHA(), ctx.HeadSHA())
+			if source == "REST lookup" {
+				assert.Equal(t, 1, lookup.Count)
+			} else {
+				assert.Zero(t, lookup.Count)
+			}
+		})
+	}
+}
+
+func TestStackDiffUsesTargetAndHead(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Base.Ref = new("lower-layer")
+	pr.Stack = &github.PullRequestStack{
+		Base: &github.PullRequestStackBase{Ref: "develop"},
+	}
+	lowerSHA := "0123456789012345678901234567890123456789"
+	headSHA := pr.GetHead().GetSHA()
+	comparison := &Rule{
+		Matcher: ExactPathMatcher("/repos/testorg/testrepo/compare/develop..." + headSHA),
+		responses: []SavedResponse{{
+			Status: http.StatusOK,
+			Body: fmt.Sprintf(`{
+				"total_commits": 2,
+				"commits": [{"sha":%q,"node_id":"lower"}, {"sha":%q,"node_id":"upper"}],
+				"files": [{"filename":"lower.txt","status":"added","additions":1,"deletions":0}, {"filename":"upper.txt","status":"added","additions":1,"deletions":0}]
+			}`, lowerSHA, headSHA),
+		}},
+	}
+	nodes := &Rule{
+		Matcher: GraphQLNodePrefixMatcher("nodes.Commit.oid"),
+		responses: []SavedResponse{{
+			Status: http.StatusOK,
+			Body: fmt.Sprintf(`{"data":{"nodes":[{"oid":%q,
+				"author":{"user":{"login":"lower-author"}},
+				"committer":{"user":{"login":"lower-committer"}},
+				"signature":{"__typename":"GpgSignature","isValid":true,"signer":{"login":"signer"}}
+			},{"oid":%q}]}}`, lowerSHA, headSHA),
+		}},
+	}
+	reviews := &Rule{
+		Matcher: GraphQLNodePrefixMatcher("repository.pullRequest.reviews"),
+		responses: []SavedResponse{{
+			Status: http.StatusOK,
+			Body: fmt.Sprintf(`{"data":{"repository":{"pullRequest":{
+				"headRefOid":%q,
+				"comments":{"nodes":[{"body":"upper comment"}]},
+				"reviews":{"nodes":[{"state":"APPROVED","author":{"login":"reviewer"}}]}
+			}}}}`, headSHA),
+		}},
+	}
+	ctx := makeContextWithStackBase(t, &ResponsePlayer{Rules: []*Rule{comparison, nodes, reviews}}, pr, nil, true)
+	approvals, err := ctx.Reviews()
+	require.NoError(t, err)
+	require.Len(t, approvals, 1)
+	assert.Equal(t, "reviewer", approvals[0].Author)
+	comments, err := ctx.Comments()
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	assert.Equal(t, "upper comment", comments[0].Body)
+
+	files, err := ctx.ChangedFiles()
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	assert.Equal(t, "lower.txt", files[0].Filename)
+
+	commits, err := ctx.Commits()
+	require.NoError(t, err)
+	require.Len(t, commits, 2)
+	assert.Equal(t, "lower-author", commits[0].Author)
+	assert.Equal(t, "lower-committer", commits[0].Committer)
+	assert.Equal(t, &Signature{Type: SignatureGpg, IsValid: true, Signer: "signer"}, commits[0].Signature)
+	assert.Equal(t, headSHA, commits[1].SHA)
+	assert.Equal(t, 1, comparison.Count, "files and commits share the same comparison")
+	assert.Equal(t, 1, nodes.Count)
+}
+
+func TestStackHeadChangesBetweenReviewPages(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Stack = &github.PullRequestStack{Base: &github.PullRequestStackBase{Ref: "release"}}
+	reviews := &Rule{
+		Matcher: GraphQLNodePrefixMatcher("repository.pullRequest.headRefOid"),
+		responses: []SavedResponse{
+			{Status: http.StatusOK, Body: fmt.Sprintf(`{"data":{"repository":{"pullRequest":{
+				"headRefOid":%q,
+				"reviews":{"pageInfo":{"hasNextPage":true,"endCursor":"next"}}
+			}}}}`, pr.GetHead().GetSHA())},
+			{Status: http.StatusOK, Body: `{"data":{"repository":{"pullRequest":{
+				"headRefOid":"replacement",
+				"reviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"state":"APPROVED","author":{"login":"owner"}}]}
+			}}}}`},
+		},
+	}
+	ctx := makeContextWithStackBase(t, &ResponsePlayer{Rules: []*Rule{reviews}}, pr, nil, true)
+	got, err := ctx.Reviews()
+	require.ErrorContains(t, err, "head changed")
+	assert.Empty(t, got)
+	assert.Equal(t, 2, reviews.Count)
+}
+
+func TestStackComparisonRejectsIncompleteData(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Stack = &github.PullRequestStack{Base: &github.PullRequestStackBase{Ref: "release"}}
+	for _, tc := range []struct {
+		name, comparison, nodes, wantError string
+		files                              bool
+	}{
+		{"no files", `{}`, "", "did not include changed files", true},
+		{"missing filename", `{"files":[{}]}`, "", "incomplete file metadata", true},
+		{"missing line counts", `{"files":[{"filename":"config","status":"added"}]}`, "", "incomplete file metadata", true},
+		{"incomplete rename", `{"files":[{"filename":"new","status":"renamed","additions":1,"deletions":0}]}`, "", "incomplete file metadata", true},
+		{"partial commits", `{"total_commits":2,"commits":[]}`, "", "0 of 2 commits", false},
+		{"missing node ID", `{"total_commits":1,"commits":[{"sha":"abc"}]}`, "", "without a node ID or SHA", false},
+		{"missing nodes", "", `[]`, "did not return every commit", false},
+		{"null node", "", `[null]`, "different commit", false},
+		{"wrong SHA", "", `[{"oid":"def"}]`, "different commit", false},
+		{"missing head", "", `[{"oid":"abc"}]`, "head commit", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.comparison == "" {
+				tc.comparison = `{"total_commits":1,"commits":[{"sha":"abc","node_id":"a"}]}`
+			}
+			rp := &ResponsePlayer{Rules: []*Rule{
+				{
+					Matcher:   ExactPathMatcher("/repos/testorg/testrepo/compare/release..." + pr.GetHead().GetSHA()),
+					responses: []SavedResponse{{Status: http.StatusOK, Body: tc.comparison}},
+				},
+				{
+					Matcher:   GraphQLNodePrefixMatcher("nodes.Commit.oid"),
+					responses: []SavedResponse{{Status: http.StatusOK, Body: `{"data":{"nodes":` + tc.nodes + `}}`}},
+				},
+			}}
+			ctx := makeContextWithStackBase(t, rp, pr, nil, true)
+			var err error
+			if tc.files {
+				_, err = ctx.ChangedFiles()
+			} else {
+				_, err = ctx.Commits()
+			}
+			require.ErrorContains(t, err, tc.wantError)
+		})
+	}
+}
+
+func TestStackCommitBatches(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Stack = &github.PullRequestStack{Base: &github.PullRequestStackBase{Ref: "release"}}
+	pr.Head.SHA = new("sha80")
+	var commits, nodes []string
+	for i := range 81 {
+		commits = append(commits, fmt.Sprintf(`{"sha":"sha%d","node_id":"id%d"}`, i, i))
+		nodes = append(nodes, fmt.Sprintf(`{"oid":"sha%d"}`, i))
+	}
+	comparison := &Rule{
+		Matcher:   ExactPathMatcher("/repos/testorg/testrepo/compare/release...sha80"),
+		responses: []SavedResponse{{Status: http.StatusOK, Body: `{"total_commits":81,"commits":[` + strings.Join(commits, ",") + `]}`}},
+	}
+	batches := &Rule{
+		Matcher: GraphQLNodePrefixMatcher("nodes.Commit.oid"),
+		responses: []SavedResponse{
+			{Status: http.StatusOK, Body: `{"data":{"nodes":[` + strings.Join(nodes[:80], ",") + `]}}`},
+			{Status: http.StatusOK, Body: `{"data":{"nodes":[` + nodes[80] + `]}}`},
+		},
+	}
+	ctx := makeContextWithStackBase(t, &ResponsePlayer{Rules: []*Rule{comparison, batches}}, pr, nil, true)
+	got, err := ctx.Commits()
+	require.NoError(t, err)
+	require.Len(t, got, 81)
+	assert.Equal(t, "sha80", got[80].SHA)
+	assert.Equal(t, 2, batches.Count)
+}
+
+func TestStackRequiresBase(t *testing.T) {
+	pr := defaultTestPR()
+	pr.Stack = &github.PullRequestStack{}
+	for _, changed := range []*int{new(1), nil} {
+		pr.ChangedFiles = changed
+		_, err := NewGitHubContext(t.Context(), nil, nil, nil, nil, Locator{
+			Owner: "testorg", Repo: "testrepo", Number: pr.GetNumber(), Value: pr, UseStackBase: true,
+		})
+		require.ErrorContains(t, err, "missing its base branch")
+	}
+}
+
 func TestCrossRepoBranches(t *testing.T) {
 	rp := &ResponsePlayer{}
 
@@ -718,6 +936,10 @@ func TestLatestStatuses(t *testing.T) {
 }
 
 func makeContext(t *testing.T, rp *ResponsePlayer, pr *github.PullRequest, gc GlobalCache) Context {
+	return makeContextWithStackBase(t, rp, pr, gc, false)
+}
+
+func makeContextWithStackBase(t *testing.T, rp *ResponsePlayer, pr *github.PullRequest, gc GlobalCache, useStackBase bool) Context {
 	ctx := context.Background()
 	baseURL := "http://github.localhost/"
 	client, err := github.NewClient(
@@ -733,10 +955,11 @@ func makeContext(t *testing.T, rp *ResponsePlayer, pr *github.PullRequest, gc Gl
 	}
 
 	prctx, err := NewGitHubContext(ctx, mbrCtx, gc, client, v4client, Locator{
-		Owner:  pr.GetBase().GetRepo().GetOwner().GetLogin(),
-		Repo:   pr.GetBase().GetRepo().GetName(),
-		Number: pr.GetNumber(),
-		Value:  pr,
+		UseStackBase: useStackBase,
+		Owner:        pr.GetBase().GetRepo().GetOwner().GetLogin(),
+		Repo:         pr.GetBase().GetRepo().GetName(),
+		Number:       pr.GetNumber(),
+		Value:        pr,
 	})
 	require.NoError(t, err, "failed to create github context")
 
