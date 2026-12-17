@@ -918,6 +918,13 @@ func TestTrigger(t *testing.T) {
 			Trigger: common.TriggerStatic,
 		},
 		{
+			Name: "triggerCustomPropertyValuesForCustomPropertyPredicates",
+			Predicates: predicate.Predicates{
+				CustomPropertyIsNotNull: &predicate.CustomPropertyIsNotNull{"environment"},
+			},
+			Trigger: common.TriggerCustomPropertyValues,
+		},
+		{
 			Name: "triggerStatusesForStatuses",
 			Predicates: predicate.Predicates{
 				HasStatus: predicate.NewHasStatus([]string{"status1"}, []string{"skipped", "success"}),

@@ -31,6 +31,8 @@ func TestTriggerMatches(t *testing.T) {
 		{TriggerCommit | TriggerLabel, TriggerLabel, true},
 		{TriggerAll, TriggerStatus, true},
 		{TriggerAll, TriggerWorkflowRun, true},
+		{TriggerAll, TriggerCustomPropertyValues, true},
+		{TriggerCustomPropertyValues, TriggerCustomPropertyValues, true},
 		{TriggerWorkflowRun, TriggerWorkflowRun, true},
 		{TriggerWorkflowRun, TriggerStatus, false},
 		{TriggerStatus, TriggerWorkflowRun, false},
@@ -57,6 +59,7 @@ func TestTriggerString(t *testing.T) {
 		{TriggerCommit | TriggerReview | TriggerStatus, "Trigger(0x15=Commit|Review|Status)"},
 		{TriggerWorkflowRun, "Trigger(0x40=WorkflowRun)"},
 		{TriggerStatus | TriggerWorkflowRun, "Trigger(0x50=Status|WorkflowRun)"},
+		{TriggerCustomPropertyValues, "Trigger(0x80=CustomPropertyValues)"},
 	}
 
 	for _, test := range tests {
