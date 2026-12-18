@@ -122,6 +122,10 @@ sessions:
 #   # POLICYBOT_OPTIONS_STATUS_CHECK_CONTEXT environment variable.
 #   status_check_context: policy-bot
 #
+#   # Evaluate native GitHub stacks against the branch the stack targets.
+#   # Can also be set by the POLICYBOT_OPTIONS_USE_STACK_BASE environment variable.
+#   use_stack_base: false
+#
 #   # If true, expand teams, organizations, and permissions in the detils UI to
 #   # a list of users. This option has security implications; see the README.
 #   # Can also be set by the POLICYBOT_OPTIONS_EXPAND_REQUIRED_REVIEWERS
