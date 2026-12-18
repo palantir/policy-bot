@@ -1,0 +1,10 @@
+- status: 200
+  body: |
+    [
+      {
+        "number": 42,
+        "state": "open",
+        "head": {"sha": "abc123", "ref": "feature", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}},
+        "base": {"ref": "main", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}}
+      }
+    ]

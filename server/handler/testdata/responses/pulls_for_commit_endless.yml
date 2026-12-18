@@ -1,0 +1,12 @@
+- status: 200
+  headers:
+    Link: <http://github.localhost/repos/testorg/testrepo/commits/abc123/pulls?page=2>; rel="next"
+  body: |
+    [
+      {
+        "number": 42,
+        "state": "open",
+        "head": {"sha": "abc123", "ref": "feature", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}},
+        "base": {"ref": "main", "repo": {"name": "testrepo", "owner": {"login": "testorg"}}}
+      }
+    ]
