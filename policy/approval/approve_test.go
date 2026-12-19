@@ -256,6 +256,30 @@ func TestIsApproved(t *testing.T) {
 		assertApproved(t, prctx, r, "Approved by comment-approver, review-approver")
 	})
 
+	t.Run("contributorsOnSecondParentCannotApprove", func(t *testing.T) {
+		prctx := basePullContext()
+		prctx.HeadSHAValue = "merge"
+		prctx.CommitsValue = []*pull.Commit{
+			{SHA: "base", Author: "mhaypenny", Committer: "mhaypenny"},
+			{SHA: "first", Author: "mhaypenny", Committer: "contributor-committer", Parents: []string{"base"}},
+			{SHA: "second", Author: "contributor-author", Committer: "mhaypenny", Parents: []string{"base"}},
+			{SHA: "merge", Author: "mhaypenny", Committer: "mhaypenny", Parents: []string{"first", "second"}},
+		}
+		r := &Rule{
+			Options: Options{
+				AllowContributor: new(false),
+				Defaults:         &defaultOptions,
+			},
+			Requires: Requires{
+				Count: 1,
+				Actors: common.Actors{
+					Organizations: []string{"everyone"},
+				},
+			},
+		}
+		assertApproved(t, prctx, r, "Approved by comment-approver, review-approver")
+	})
+
 	t.Run("contributorsIncludingAuthorCanApprove", func(t *testing.T) {
 		prctx := basePullContext()
 		r := &Rule{
@@ -1030,6 +1054,16 @@ func TestSortCommits(t *testing.T) {
 			},
 			Head:          "1",
 			ExpectedOrder: []string{"1", "2"},
+		},
+		"mergeWithinBranch": {
+			Commits: []*pull.Commit{
+				{SHA: "1", Parents: []string{"2", "3"}},
+				{SHA: "2", Parents: []string{"4"}},
+				{SHA: "3", Parents: []string{"4"}},
+				{SHA: "4"},
+			},
+			Head:          "1",
+			ExpectedOrder: []string{"1", "2", "4", "3"},
 		},
 		"missingHead": {
 			Commits: []*pull.Commit{

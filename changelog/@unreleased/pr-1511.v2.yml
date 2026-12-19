@@ -1,0 +1,7 @@
+type: fix
+fix:
+  description: Commits reachable only through the second parent of a merge in
+    the pull request now count as contributions, so their authors and committers
+    can no longer approve when contributors are disallowed.
+  links:
+  - https://github.com/palantir/policy-bot/pull/1511
