@@ -45,6 +45,13 @@ type Locator struct {
 	Number int
 
 	Value *github.PullRequest
+
+	// UseStackBase evaluates native stacked pull requests against the branch
+	// the entire stack targets. The default is the immediate base branch.
+	UseStackBase bool
+
+	// SimulatedStackBase overrides a native stack's target during simulation.
+	SimulatedStackBase string
 }
 
 type TemporaryError struct {
@@ -79,9 +86,38 @@ func (loc Locator) IsComplete() bool {
 	return false
 }
 
-// toV4 returns a v4PullRequest, loading data from the API if the locator is not complete.
+// loadStackBase fills in incomplete locators via REST. Querying a stack
+// field in GraphQL would break GitHub Enterprise versions without stacks.
+func (loc *Locator) loadStackBase(ctx context.Context, client *github.Client) (string, error) {
+	base, err := stackBaseRef(loc.Value)
+	if err != nil || loc.IsComplete() {
+		return base, err
+	}
+	pr, _, err := client.PullRequests.Get(ctx, loc.Owner, loc.Repo, loc.Number)
+	if err != nil {
+		return "", errors.Wrap(err, "failed to load pull request details")
+	}
+	if pr.GetBase().GetRef() == "" || pr.GetHead().GetSHA() == "" {
+		return "", errors.New("pull request is missing its base branch or head SHA")
+	}
+	loc.Value = pr
+	return stackBaseRef(pr)
+}
+
+func stackBaseRef(pr *github.PullRequest) (string, error) {
+	stack := pr.GetStack()
+	if stack == nil {
+		return "", nil
+	}
+	if stack.Base == nil || strings.TrimSpace(stack.Base.Ref) == "" {
+		return "", errors.New("pull request stack is missing its base branch")
+	}
+	return stack.Base.Ref, nil
+}
+
+// toV4 converts a full REST response or requests missing fields from GraphQL.
 func (loc Locator) toV4(ctx context.Context, client *githubv4.Client) (*v4PullRequest, error) {
-	if !loc.IsComplete() {
+	if !loc.UseStackBase && !loc.IsComplete() {
 		var q struct {
 			Repository struct {
 				PullRequest v4PullRequest `graphql:"pullRequest(number: $number)"`
@@ -127,13 +163,15 @@ type GitHubContext struct {
 
 	evalTimestamp time.Time
 
-	owner  string
-	repo   string
-	number int
-	pr     *v4PullRequest
+	owner     string
+	repo      string
+	number    int
+	pr        *v4PullRequest
+	stackBase string
 
 	// cached fields
 	files                      []*File
+	stackComparison            *github.CommitsComparison
 	commits                    []*Commit
 	comments                   []*Comment
 	reviews                    []*Review
@@ -164,6 +202,17 @@ func NewGitHubContext(
 		panic("pull request object does not contain full identifying information")
 	}
 
+	var stackBase string
+	if loc.UseStackBase {
+		var err error
+		stackBase, err = loc.loadStackBase(ctx, client)
+		if err != nil {
+			return nil, err
+		}
+		if stackBase != "" && loc.SimulatedStackBase != "" {
+			stackBase = loc.SimulatedStackBase
+		}
+	}
 	pr, err := loc.toV4(ctx, v4client)
 	if err != nil {
 		return nil, err
@@ -179,10 +228,11 @@ func NewGitHubContext(
 
 		evalTimestamp: time.Now(),
 
-		owner:  loc.Owner,
-		repo:   loc.Repo,
-		number: loc.Number,
-		pr:     pr,
+		owner:     loc.Owner,
+		repo:      loc.Repo,
+		number:    loc.Number,
+		pr:        pr,
+		stackBase: stackBase,
 	}, nil
 }
 
@@ -300,6 +350,9 @@ func (ghc *GitHubContext) IsDraft() bool {
 // `owner:branchName`.
 func (ghc *GitHubContext) Branches() (base string, head string) {
 	base = ghc.pr.BaseRefName
+	if ghc.stackBase != "" {
+		base = ghc.stackBase
+	}
 	head = ghc.pr.HeadRefName
 	if ghc.pr.IsCrossRepository {
 		head = ghc.pr.HeadRepository.Owner.Login + ":" + head
@@ -307,28 +360,31 @@ func (ghc *GitHubContext) Branches() (base string, head string) {
 	return
 }
 
-func (ghc *GitHubContext) ChangedFiles() ([]*File, error) {
-	// Check if changed files exceeds the limit
-	if ghc.pr.ChangedFiles > MaxPullRequestFiles {
-		return nil, errors.Errorf("number of changed files (%d) exceeds limit (%d)", ghc.pr.ChangedFiles, MaxPullRequestFiles)
-	}
+func (ghc *GitHubContext) comparesStackTarget() bool {
+	return ghc.stackBase != "" && ghc.stackBase != ghc.pr.BaseRefName
+}
 
-	if ghc.files == nil {
-		opt := github.ListOptions{
-			PerPage: 100,
+func (ghc *GitHubContext) loadStackComparison() (*github.CommitsComparison, error) {
+	if ghc.stackComparison == nil {
+		comparison, _, err := ghc.client.Repositories.CompareCommits(
+			ghc.ctx, ghc.owner, ghc.repo, ghc.stackBase, ghc.HeadSHA(), nil,
+		)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to compare stack base and pull request head")
 		}
+		if comparison == nil {
+			return nil, errors.New("GitHub returned an empty stack comparison")
+		}
+		ghc.stackComparison = comparison
+	}
+	return ghc.stackComparison, nil
+}
 
-		var allFiles []*github.CommitFile
-		for {
-			files, res, err := ghc.client.PullRequests.ListFiles(ghc.ctx, ghc.owner, ghc.repo, ghc.number, &opt)
-			if err != nil {
-				return nil, errors.Wrap(err, "failed to list pull request files")
-			}
-			allFiles = append(allFiles, files...)
-			if res.NextPage == 0 {
-				break
-			}
-			opt.Page = res.NextPage
+func (ghc *GitHubContext) ChangedFiles() ([]*File, error) {
+	if ghc.files == nil {
+		allFiles, err := ghc.loadChangedFiles()
+		if err != nil {
+			return nil, err
 		}
 
 		ghc.files = make([]*File, 0, len(allFiles))
@@ -365,9 +421,55 @@ func (ghc *GitHubContext) ChangedFiles() ([]*File, error) {
 	return ghc.files, nil
 }
 
+func (ghc *GitHubContext) loadChangedFiles() ([]*github.CommitFile, error) {
+	if ghc.comparesStackTarget() {
+		comparison, err := ghc.loadStackComparison()
+		if err != nil {
+			return nil, err
+		}
+		if comparison.Files == nil {
+			return nil, errors.New("stack comparison did not include changed files")
+		}
+		// GitHub can truncate a comparison at 300 files. Require a complete
+		// comparison before evaluating any rules that depend on changed files.
+		if len(comparison.Files) >= 300 {
+			return nil, errors.New("stack comparison reached GitHub's 300-file limit")
+		}
+		for _, file := range comparison.Files {
+			if file.GetFilename() == "" || file.GetStatus() == "" || file.Additions == nil || file.Deletions == nil ||
+				(file.GetStatus() == "renamed" && file.GetPreviousFilename() == "") {
+				return nil, errors.New("stack comparison returned incomplete file metadata")
+			}
+		}
+		return comparison.Files, nil
+	}
+
+	if count := ghc.pr.ChangedFiles; count > MaxPullRequestFiles {
+		return nil, errors.Errorf("number of changed files (%d) exceeds limit (%d)", count, MaxPullRequestFiles)
+	}
+	opt := github.ListOptions{PerPage: 100}
+	var allFiles []*github.CommitFile
+	for {
+		files, res, err := ghc.client.PullRequests.ListFiles(ghc.ctx, ghc.owner, ghc.repo, ghc.number, &opt)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to list pull request files")
+		}
+		allFiles = append(allFiles, files...)
+		if res.NextPage == 0 {
+			return allFiles, nil
+		}
+		opt.Page = res.NextPage
+	}
+}
+
 func (ghc *GitHubContext) Commits() ([]*Commit, error) {
 	if ghc.commits == nil {
-		err := ghc.loadPagedData()
+		var err error
+		if ghc.comparesStackTarget() {
+			ghc.commits, err = ghc.loadStackCommits()
+		} else {
+			err = ghc.loadPagedData()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -376,6 +478,50 @@ func (ghc *GitHubContext) Commits() ([]*Commit, error) {
 		return nil, errors.Errorf("too many commits in pull request, maximum is %d", MaxPullRequestCommits)
 	}
 	return ghc.commits, nil
+}
+
+// loadStackCommits resolves the comparison's immutable commits with the same
+// author and signature metadata used for a standalone pull request.
+func (ghc *GitHubContext) loadStackCommits() ([]*Commit, error) {
+	comparison, err := ghc.loadStackComparison()
+	if err != nil {
+		return nil, err
+	}
+	if total := comparison.GetTotalCommits(); total != len(comparison.Commits) {
+		return nil, errors.Errorf("stack comparison returned %d of %d commits", len(comparison.Commits), total)
+	}
+	if len(comparison.Commits) >= MaxPullRequestCommits {
+		return nil, errors.Errorf("too many commits in stack comparison, maximum is %d", MaxPullRequestCommits-1)
+	}
+	ids := make([]githubv4.ID, 0, len(comparison.Commits))
+	for _, commit := range comparison.Commits {
+		if commit.GetNodeID() == "" || commit.GetSHA() == "" {
+			return nil, errors.New("stack comparison returned a commit without a node ID or SHA")
+		}
+		ids = append(ids, githubv4.ID(commit.GetNodeID()))
+	}
+
+	commits := make([]*v4PullRequestCommit, 0, len(ids))
+	for batch := range slices.Chunk(ids, 80) {
+		var q struct {
+			Nodes []struct {
+				Commit v4Commit `graphql:"... on Commit"`
+			} `graphql:"nodes(ids: $ids)"`
+		}
+		if err := ghc.v4client.Query(ghc.ctx, &q, map[string]any{"ids": batch}); err != nil {
+			return nil, errors.Wrap(err, "failed to load stack commits")
+		}
+		if len(q.Nodes) != len(batch) {
+			return nil, errors.New("GitHub did not return every commit in the stack comparison")
+		}
+		for _, node := range q.Nodes {
+			if node.Commit.OID != comparison.Commits[len(commits)].GetSHA() {
+				return nil, errors.New("GitHub returned a different commit from the stack comparison")
+			}
+			commits = append(commits, &v4PullRequestCommit{Commit: node.Commit})
+		}
+	}
+	return ghc.processCommits(commits)
 }
 
 func (ghc *GitHubContext) PushedAt(sha string) (time.Time, error) {
@@ -963,13 +1109,14 @@ func (ghc *GitHubContext) loadPagedData() error {
 	// Before adjusting any of the page sizes or returned properties, verify
 	// that the query cost does not increase. For example, setting all of the
 	// page sizes to 100 increases the query cost to 2 as of 2025-11-25.
-	var q struct {
+	type page struct {
 		Repository struct {
 			PullRequest struct {
-				Commits struct {
+				HeadRefOID string `graphql:"headRefOid @skip(if: $includeCommits)"`
+				Commits    struct {
 					PageInfo v4PageInfo
 					Nodes    []*v4PullRequestCommit
-				} `graphql:"commits(first: 80, after: $commitCursor)"`
+				} `graphql:"commits(first: 80, after: $commitCursor) @include(if: $includeCommits)"`
 
 				Comments struct {
 					PageInfo v4PageInfo
@@ -983,14 +1130,16 @@ func (ghc *GitHubContext) loadPagedData() error {
 			} `graphql:"pullRequest(number: $number)"`
 		} `graphql:"repository(owner: $owner, name: $name)"`
 	}
+	compareStack := ghc.comparesStackTarget()
 	qvars := map[string]any{
 		"owner":  githubv4.String(ghc.owner),
 		"name":   githubv4.String(ghc.repo),
 		"number": githubv4.Int(ghc.number),
 
-		"commitCursor":  (*githubv4.String)(nil),
-		"commentCursor": (*githubv4.String)(nil),
-		"reviewCursor":  (*githubv4.String)(nil),
+		"commitCursor":   (*githubv4.String)(nil),
+		"includeCommits": githubv4.Boolean(!compareStack),
+		"commentCursor":  (*githubv4.String)(nil),
+		"reviewCursor":   (*githubv4.String)(nil),
 	}
 
 	rawCommits := []*v4PullRequestCommit{}
@@ -999,8 +1148,15 @@ func (ghc *GitHubContext) loadPagedData() error {
 
 	for {
 		complete := 0
+		var q page
 		if err := ghc.v4client.Query(ghc.ctx, &q, qvars); err != nil {
 			return errors.Wrap(err, "failed to load pull request data")
+		}
+
+		// Stack commits come from a separate comparison pinned to the original
+		// head. Check each page before mixing its feedback with those commits.
+		if head := q.Repository.PullRequest.HeadRefOID; compareStack && head != ghc.HeadSHA() {
+			return errors.Errorf("pull request head changed while loading comments and reviews: expected %.10s, got %.10s", ghc.HeadSHA(), head)
 		}
 
 		rawCommits = append(rawCommits, q.Repository.PullRequest.Commits.Nodes...)
@@ -1036,10 +1192,12 @@ func (ghc *GitHubContext) loadPagedData() error {
 	ghc.comments = comments
 	ghc.reviews = reviews
 
-	var err error
-	ghc.commits, err = ghc.processCommits(rawCommits)
-	if err != nil {
-		return errors.Wrap(err, "failed to process commits")
+	if !compareStack {
+		var err error
+		ghc.commits, err = ghc.processCommits(rawCommits)
+		if err != nil {
+			return errors.Wrap(err, "failed to process commits")
+		}
 	}
 
 	return nil
