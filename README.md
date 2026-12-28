@@ -147,6 +147,23 @@ Server administrators can also set the `force_shared_policy` option to disable
 loading policies from local repositories, requiring that all repositories use a
 policy supplied in a shared organization repository.
 
+GitHub applies the required checks of a native [stack's target
+branch](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests)
+to every pull request in the stack. For example, in `main ← feature ← tests`,
+a required `policy-bot: main` check must pass on both heads. By default,
+Policy Bot reports `policy-bot: feature` on the second pull request.
+
+Set `options.use_stack_base: true` or `POLICYBOT_OPTIONS_USE_STACK_BASE=true`
+to use the stack target for policy lookup, branch predicates and the status
+check. This also works when the stack targets a release branch. Pull requests
+outside a native stack still use their own base branch.
+
+On upper layers, file and commit rules include changes from lower layers,
+but reviews and comments count only on the pull request where they were made.
+An owner of a file changed in `feature` may need to approve both pull requests.
+GitHub returns at most 300 files per comparison, so file rules report an error
+at that limit. Commit rules require fewer than 250 commits.
+
 ### policy.yml Specification
 
 The overall policy is expressed by:

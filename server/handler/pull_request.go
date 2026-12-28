@@ -42,30 +42,36 @@ func (h *PullRequest) Handle(ctx context.Context, eventType, deliveryID string, 
 	installationID := githubapp.GetInstallationIDFromEvent(&event)
 	ctx, _ = h.PreparePRContext(ctx, installationID, event.GetPullRequest())
 
-	t, ok := pullRequestTrigger(&event)
+	t, ok := pullRequestTrigger(&event, h.PullOpts.UseStackBase)
 	if !ok {
 		return nil
 	}
 
-	return h.Evaluate(ctx, installationID, t, pull.Locator{
-		Owner:  event.GetRepo().GetOwner().GetLogin(),
-		Repo:   event.GetRepo().GetName(),
-		Number: event.GetPullRequest().GetNumber(),
-		Value:  event.GetPullRequest(),
-	})
+	return h.Evaluate(ctx, installationID, t, h.webhookLocator(event.GetRepo(), event.GetPullRequest()))
+}
+
+// Webhooks (in particular reviews) can omit the stack even when all other
+// fields are present. Let the REST response distinguish that from a non-stack PR.
+func (b *Base) webhookLocator(repo *github.Repository, pr *github.PullRequest) pull.Locator {
+	loc := pull.Locator{Owner: repo.GetOwner().GetLogin(), Repo: repo.GetName(), Number: pr.GetNumber()}
+	if !b.PullOpts.UseStackBase || pr.GetStack() != nil {
+		loc.Value = pr
+	}
+	return loc
 }
 
 // pullRequestTrigger returns the trigger for a pull_request event and false if
 // the event action should not cause an evaluation.
-func pullRequestTrigger(event *github.PullRequestEvent) (common.Trigger, bool) {
+func pullRequestTrigger(event *github.PullRequestEvent, useStackBase bool) (common.Trigger, bool) {
 	switch event.GetAction() {
 	case "opened", "reopened", "ready_for_review":
 		return common.TriggerCommit | common.TriggerPullRequest, true
 	case "synchronize":
 		return common.TriggerCommit, true
 	case "edited":
-		// a base change alters the diff and policy but only produces an edited event
-		if event.GetChanges().GetBase() != nil {
+		// Leaving a stack can change the policy and diff without changing
+		// the immediate base or leaving stack metadata in the event.
+		if event.GetChanges().GetBase() != nil || useStackBase {
 			return common.TriggerAll, true
 		}
 		return common.TriggerPullRequest, true

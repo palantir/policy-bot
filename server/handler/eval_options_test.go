@@ -53,6 +53,12 @@ func TestPullEvaluationOptions_SetValuesFromEnv(t *testing.T) {
 				opts.StatusCheckContext = "custom-policy-bot"
 			},
 		},
+		"UseStackBase": {
+			Env: map[string]string{"PEO_USE_STACK_BASE": "true"},
+			SetExpected: func(opts *PullEvaluationOptions) {
+				opts.UseStackBase = true
+			},
+		},
 		"ForceSharedPolicy": {
 			Env: map[string]string{"PEO_FORCE_SHARED_POLICY": "true"},
 			SetExpected: func(opts *PullEvaluationOptions) {
