@@ -59,6 +59,10 @@ func (c Context) CreateArray() *Array {
 // implement the LogArrayMarshaler interface.
 func (c Context) Array(key string, arr LogArrayMarshaler) Context {
 	c.l.context = enc.AppendKey(c.l.context, key)
+	if arr == nil || arr == (*Array)(nil) {
+		c.l.context = enc.AppendNil(c.l.context)
+		return c
+	}
 	if arr, ok := arr.(*Array); ok {
 		c.l.context = arr.write(c.l.context)
 		return c
@@ -128,14 +132,22 @@ func (c Context) StrsV(key string, vals ...string) Context {
 	return c.Strs(key, vals)
 }
 
-// Stringer adds the field key with val.String() (or null if val is nil) to the logger context.
+// Stringer adds the field key with val.String() to the logger context.
+// For a nil Stringer, InterfaceMarshalFunc receives nil. In binary logs,
+// the exact JSON literal null becomes a native CBOR null. Other successful
+// results remain embedded JSON.
 func (c Context) Stringer(key string, val fmt.Stringer) Context {
 	if val != nil {
-		c.l.context = enc.AppendString(enc.AppendKey(c.l.context, key), val.String())
-		return c
+		return c.Str(key, val.String())
 	}
-
-	c.l.context = enc.AppendInterface(enc.AppendKey(c.l.context, key), nil)
+	b, err := InterfaceMarshalFunc(nil)
+	if err != nil {
+		return c.Str(key, fmt.Sprintf("marshaling error: %v", err))
+	}
+	if string(b) != "null" {
+		return c.RawJSON(key, b)
+	}
+	c.l.context = enc.AppendNil(enc.AppendKey(c.l.context, key))
 	return c
 }
 
@@ -210,11 +222,14 @@ func (c Context) Err(err error) Context {
 	if c.l.stack && ErrorStackMarshaler != nil {
 		switch m := ErrorStackMarshaler(err).(type) {
 		case nil:
-			return c // do nothing with nil errors
+			// ErrorStackMarshaler returned nil — the error has no stack trace to
+			// attach. Fall through and still log the error via AnErr below.
 		case LogObjectMarshaler:
 			c = c.Object(ErrorStackFieldName, m)
 		case error:
-			c = c.Str(ErrorStackFieldName, m.Error())
+			if !isNilValue(m) {
+				c = c.Str(ErrorStackFieldName, m.Error())
+			}
 		case string:
 			c = c.Str(ErrorStackFieldName, m)
 		default:
@@ -504,7 +519,7 @@ func (c Context) Stack() Context {
 	return c
 }
 
-// IPAddr adds adds the field key with ip as a net.IP IPv4 or IPv6 Address to the context
+// IPAddr adds the field key with ip as a net.IP IPv4 or IPv6 Address to the context
 func (c Context) IPAddr(key string, ip net.IP) Context {
 	c.l.context = enc.AppendIPAddr(enc.AppendKey(c.l.context, key), ip)
 	return c
@@ -516,19 +531,19 @@ func (c Context) IPAddrs(key string, ip []net.IP) Context {
 	return c
 }
 
-// IPPrefix adds adds the field key with pfx as a []net.IPNet IPv4 or IPv6 Prefix (address and mask) to the context
+// IPPrefix adds the field key with pfx as a []net.IPNet IPv4 or IPv6 Prefix (address and mask) to the context
 func (c Context) IPPrefix(key string, pfx net.IPNet) Context {
 	c.l.context = enc.AppendIPPrefix(enc.AppendKey(c.l.context, key), pfx)
 	return c
 }
 
-// IPPrefix adds adds the field key with pfx as a []net.IPNet array of IPv4 or IPv6 Prefix (address and mask) to the context
+// IPPrefix adds the field key with pfx as a []net.IPNet array of IPv4 or IPv6 Prefix (address and mask) to the context
 func (c Context) IPPrefixes(key string, pfx []net.IPNet) Context {
 	c.l.context = enc.AppendIPPrefixes(enc.AppendKey(c.l.context, key), pfx)
 	return c
 }
 
-// MACAddr adds adds the field key with ha as a net.HardwareAddr MAC address to the context
+// MACAddr adds the field key with ha as a net.HardwareAddr MAC address to the context
 func (c Context) MACAddr(key string, ha net.HardwareAddr) Context {
 	c.l.context = enc.AppendMACAddr(enc.AppendKey(c.l.context, key), ha)
 	return c
