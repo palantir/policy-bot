@@ -112,6 +112,12 @@ func (f *fancyWriter) CloseNotify() <-chan bool {
 	return cn.CloseNotify()
 }
 
+// ResponseController checks FlushError and Flush before Unwrap. Forward
+// the error-aware call so the proxy's Flush method cannot hide a failure.
+func (f *fancyWriter) FlushError() error {
+	return http.NewResponseController(f.ResponseWriter).Flush()
+}
+
 func (f *fancyWriter) Flush() {
 	fl := f.basicWriter.ResponseWriter.(http.Flusher)
 	fl.Flush()
@@ -124,9 +130,7 @@ func (f *fancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (f *fancyWriter) ReadFrom(r io.Reader) (int64, error) {
 	if f.basicWriter.tee != nil {
-		n, err := io.Copy(&f.basicWriter, r)
-		f.bytes += int(n)
-		return n, err
+		return io.Copy(&f.basicWriter, r)
 	}
 	rf := f.basicWriter.ResponseWriter.(io.ReaderFrom)
 	f.basicWriter.maybeWriteHeader()
@@ -138,6 +142,10 @@ func (f *fancyWriter) ReadFrom(r io.Reader) (int64, error) {
 
 type flushWriter struct {
 	basicWriter
+}
+
+func (f *flushWriter) FlushError() error {
+	return http.NewResponseController(f.ResponseWriter).Flush()
 }
 
 func (f *flushWriter) Flush() {
