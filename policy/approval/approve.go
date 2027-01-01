@@ -498,8 +498,9 @@ func numberOfApprovals(count int) string {
 	return fmt.Sprintf("%d approvals", count)
 }
 
-// sortCommits orders commits in history order starting from head. It must be
-// called on the unfiltered set of commits.
+// sortCommits returns head and every commit reachable from it through any
+// parent, first parents before others. It must be called on the unfiltered set
+// of commits.
 func sortCommits(commits []*pull.Commit, head string) []*pull.Commit {
 	commitsBySHA := make(map[string]*pull.Commit)
 	for _, c := range commits {
@@ -507,16 +508,21 @@ func sortCommits(commits []*pull.Commit, head string) []*pull.Commit {
 	}
 
 	ordered := make([]*pull.Commit, 0, len(commits))
-	for {
-		c, ok := commitsBySHA[head]
-		if !ok {
-			break
+	seen := make(map[string]bool)
+	stack := []string{head}
+	for len(stack) > 0 {
+		sha := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		c, ok := commitsBySHA[sha]
+		if !ok || seen[sha] {
+			continue
 		}
+		seen[sha] = true
 		ordered = append(ordered, c)
-		if len(c.Parents) == 0 {
-			break
+		for i := len(c.Parents) - 1; i >= 0; i-- {
+			stack = append(stack, c.Parents[i])
 		}
-		head = c.Parents[0]
 	}
 	return ordered
 }
